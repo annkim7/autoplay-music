@@ -42,11 +42,14 @@ done
 vlog "현재 주소: $LOC"
 
 # 4. 영상 페이지에서만 재생
+# 소리 있는 자동재생은 막히는 경우가 많으므로 음소거로 먼저 시작한 뒤 소리를 켬
 if [[ "$LOC" == *"/watch"* ]]; then
   sleep 3
-  PLAY=$(js "var v=document.querySelector('video'); if(v){v.play(); 'paused=' + v.paused} else {'no video'}")
+  PLAY=$(js "var v=document.querySelector('video'); if(v){v.muted=true; v.play().catch(()=>{}); 'started muted'} else {'no video'}")
+  sleep 3
+  STATE=$(js "var v=document.querySelector('video'); if(v){v.muted=false; v.play().catch(()=>{}); 'paused=' + v.paused + ' muted=' + v.muted + ' time=' + v.currentTime} else {'no video'}")
+  vlog "재생 시도: $PLAY / 상태: $STATE"
 else
-  PLAY="영상 페이지가 아니라서 재생 안 함"
+  vlog "영상 페이지가 아니라서 재생 안 함"
 fi
-vlog "재생 시도: $PLAY"
 echo "===== 실행 종료 ====="
