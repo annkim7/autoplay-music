@@ -1,42 +1,52 @@
 #!/bin/bash
-# 모든 출력과 오류를 ~/scripts/jazz.log 에 남김 (launchd는 Documents 쓰기 권한이 없을 수 있음)
+# 모든 출력과 오류를 ~/scripts/jazz.log 에 남김
 exec >> "$HOME/scripts/jazz.log" 2>&1
 
 echo "===== $(date '+%Y-%m-%d %H:%M:%S') 실행 시작 ====="
 
-# Obsidian 볼트 쪽 로그 (실패해도 스크립트는 계속 진행)
 VAULT="$HOME/Documents/Obsidian/rules"
 VLOG="$VAULT/재즈 자동재생 로그.md"
 vlog() {
-  echo "- $(date '+%Y-%m-%d %H:%M:%S') $1" >> "$VLOG" 2>/dev/null || echo "볼트 기록 실패: $1"
   echo "$1"
+  echo "- $(date '+%Y-%m-%d %H:%M:%S') $1" >> "$VLOG" 2>/dev/null || echo "볼트 기록 실패"
+}
+
+# Brave 활성 탭에서 JavaScript 실행 (코드는 argv로 전달해 따옴표 문제를 피함)
+js() {
+  osascript -e 'on run argv' \
+            -e 'tell application "Brave Browser" to tell active tab of front window to return execute javascript (item 1 of argv)' \
+            -e 'end run' "$1" 2>&1
 }
 
 # 1. 검색 결과 열기
 open -a "Brave Browser" "https://www.youtube.com/results?search_query=jazz+playlist"
 vlog "검색 결과 페이지 열기"
-sleep 6
 
-# 2. 첫 번째 영상 클릭
-CLICK=$(osascript << 'APPLESCRIPT' 2>&1
-tell application "Brave Browser"
-  tell active tab of front window
-    return execute javascript "var a = document.querySelector('ytd-video-renderer a#video-title'); a ? (a.click(), 'clicked') : 'not found';"
-  end tell
-end tell
-APPLESCRIPT
-)
+# 2. 검색 결과에 실제 영상 링크가 뜰 때까지 기다린 뒤 첫 영상 클릭 (최대 40초)
+CLICK=""
+for i in $(seq 1 20); do
+  sleep 2
+  CLICK=$(js "var a=[...document.querySelectorAll('a')].find(x=>x.href.includes('/watch?v=') && x.offsetParent!==null); if(a){a.click(); 'clicked'} else {''}")
+  [ "$CLICK" = "clicked" ] && break
+done
+[ -n "$CLICK" ] || CLICK="not found"
 vlog "첫 영상 클릭: $CLICK"
-sleep 8
 
-# 3. 재생
-PLAY=$(osascript << 'APPLESCRIPT' 2>&1
-tell application "Brave Browser"
-  tell active tab of front window
-    return execute javascript "var v = document.querySelector('video'); v ? (v.play(), 'playing') : 'no video';"
-  end tell
-end tell
-APPLESCRIPT
-)
+# 3. 영상 페이지(/watch)로 이동했는지 확인 (최대 30초)
+LOC=""
+for i in $(seq 1 15); do
+  sleep 2
+  LOC=$(js "location.href")
+  case "$LOC" in *"/watch"*) break ;; esac
+done
+vlog "현재 주소: $LOC"
+
+# 4. 영상 페이지에서만 재생
+if [[ "$LOC" == *"/watch"* ]]; then
+  sleep 3
+  PLAY=$(js "var v=document.querySelector('video'); if(v){v.play(); 'paused=' + v.paused} else {'no video'}")
+else
+  PLAY="영상 페이지가 아니라서 재생 안 함"
+fi
 vlog "재생 시도: $PLAY"
 echo "===== 실행 종료 ====="
