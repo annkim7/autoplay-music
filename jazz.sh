@@ -5,7 +5,7 @@ exec >> "$HOME/scripts/jazz.log" 2>&1
 echo "===== $(date '+%Y-%m-%d %H:%M:%S') 실행 시작 ====="
 
 VAULT="$HOME/Documents/Obsidian/rules"
-VLOG="$VAULT/재즈 자동재생 로그.md"
+VLOG="$VAULT/로그/재즈 자동재생 로그.md"
 vlog() {
   echo "$1"
   echo "- $(date '+%Y-%m-%d %H:%M:%S') $1" >> "$VLOG" 2>/dev/null || echo "볼트 기록 실패"
