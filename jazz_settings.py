@@ -7,7 +7,7 @@
   "저장하고 적용" → alarms.json + alarms/<id>.conf + LaunchAgent + pmset, 그리고 state/applied.json
   재생/종료 테스트 → 화면의 현재 값으로 alarms/test.conf 를 만들어 'jazz.sh start|stop test' 실행
 """
-import http.server, json, os, plistlib, re, secrets, subprocess, sys, threading, time, urllib.request, webbrowser
+import getpass, http.server, json, os, plistlib, re, secrets, subprocess, sys, threading, time, urllib.request, webbrowser
 from pathlib import Path
 
 HOST, PORT = "127.0.0.1", 8765
@@ -22,7 +22,7 @@ SCRIPT = BASE / "jazz.sh"
 LOG = BASE / "jazz.log"
 HTML = BASE / "jazz_settings.html"
 AGENTS = Path.home() / "Library" / "LaunchAgents"
-PREFIX = "com.example.jazz."
+PREFIX = f"com.{getpass.getuser()}.jazz."   # 예: com.<사용자이름>.jazz.
 TEST_ID = "test"
 TOKEN = secrets.token_hex(16)
 LOCK = threading.Lock()

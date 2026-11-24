@@ -20,7 +20,7 @@ echo "===== $(date '+%Y-%m-%d %H:%M:%S') $ACTION [$ID] 실행 시작 ====="
 
 case "$ID" in *[!a-z0-9_-]*|"") echo "잘못된 알람 ID: $ID"; exit 1 ;; esac
 
-VAULT="$HOME/Documents/Obsidian/rules"
+VAULT="${JAZZ_VAULT:-$HOME/Documents/Obsidian/rules}"   # Obsidian 볼트 (환경변수로 변경 가능)
 VLOG="$VAULT/로그/재즈 자동재생 로그.md"
 
 # ---------- 설정 읽기 ----------
