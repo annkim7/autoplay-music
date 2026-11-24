@@ -1,5 +1,5 @@
 """jazz_settings.py 단위·통합 테스트 (macOS 명령은 가짜로 대체). 실행: python3 -m unittest -v tests/test_settings.py"""
-import http.server, json, os, plistlib, sys, tempfile, threading, unittest, urllib.error, urllib.request
+import http.server, json, os, plistlib, sys, tempfile, threading, unittest, unittest.mock, urllib.error, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,15 +85,33 @@ class TestSchedule(Base):
 
 class TestPmset(Base):
     def test_parse(self):
-        self.assertTrue(j.has_repeat_wake("Repeating power events:\n  wakepoweron at 7:55AM every day\n"))
-        self.assertFalse(j.has_repeat_wake("Scheduled power events:\n [0]  wake at 11/25/2026 09:00:00"))
-        self.assertFalse(j.has_repeat_wake("Repeating power events:\n  sleep at 11:00PM every day"))
+        P = j.parse_repeat_wake
+        self.assertEqual(P("Repeating power events:\n  wakepoweron at 7:55AM every day\n"), ("MTWRFSU", "07:55:00"))
+        self.assertEqual(P("Repeating power events:\n  wakepoweron at 9:58PM weekdays only\n"), ("MTWRF", "21:58:00"))
+        self.assertEqual(P("Repeating power events:\n  wake at 12:05AM weekends only\n"), ("SU", "00:05:00"))
+        self.assertEqual(P("Repeating power events:\n  wakepoweron at 12:30PM Monday Wednesday Friday\n"), ("MWF", "12:30:00"))
+        self.assertIsNone(P("Scheduled power events:\n [0]  wake at 11/25/2026 09:00:00"))
+        self.assertIsNone(P("Repeating power events:\n  sleep at 11:00PM every day"))
+        self.assertEqual(P("Repeating power events:\n  wakepoweron at 7:55AM ??\n"), "unknown")
+
+    def test_reapply_when_user_changed_time(self):      # #12: 존재 여부만 보면 건너뛰던 경우
+        c, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(start="08:00", end="", wake=True)]})
+        j.PMSET_STATE.parent.mkdir(parents=True, exist_ok=True); j.PMSET_STATE.write_text("MTWRFSU 07:55:00\n")
+        self.sched = "Repeating power events:\n  wakepoweron at 6:00AM every day\n"
+        j.apply_pmset(c)
+        self.assertEqual(self.admin_cmds, ["/usr/bin/pmset repeat wakeorpoweron MTWRFSU 07:55:00"])
+
+    def test_reapply_when_format_unknown(self):
+        c, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(start="08:00", end="", wake=True)]})
+        self.sched = "Repeating power events:\n  wakepoweron at 7:55AM ??\n"
+        j.apply_pmset(c)
+        self.assertEqual(len(self.admin_cmds), 1)
 
     def test_whitelist(self):
         with self.assertRaises(RuntimeError):
             self._run_admin("/usr/bin/pmset repeat cancel; rm -rf /")
 
-    def test_skip_when_same_and_present(self):
+    def test_skip_when_actual_matches(self):
         c, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(start="08:00", end="", wake=True)]})
         self.sched = "Repeating power events:\n  wakepoweron at 7:55AM every day\n"
         j.apply_pmset(c); j.apply_pmset(c)
@@ -125,6 +143,47 @@ class TestLaunchd(Base):
         self.assertFalse(legacy.exists()); self.assertTrue(other.exists())
         self.assertTrue((j.BASE / "launchagent_backup_com.user.jazz.plist").exists())
         self.assertTrue((j.AGENTS / f"{j.PREFIX}sleep.stop.plist").exists())
+
+
+class TestApply(Base):
+    """#17: 적용 도중 실패하면 부분 적용 상태로 남지 않아야 함"""
+    def setUp(self):
+        super().setUp()
+        j.AGENTS.mkdir()
+        self.legacy = j.AGENTS / "com.user.jazz.plist"
+        self.legacy.write_bytes(plistlib.dumps({"Label": "com.user.jazz", "ProgramArguments": ["/bin/bash", str(j.SCRIPT)]}))
+        self.old, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(id="morning", start="08:00", end="", wake=True)]})
+        j.write_confs(self.old)
+        j.atomic_write(j.APPLIED, json.dumps(self.old))
+        j.atomic_write(j.PMSET_STATE, "MTWRFSU 07:55:00\n")
+        self.new, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(id="morning", start="09:00", end="", wake=True)]})
+
+    def test_launchd_failure_rolls_back(self):
+        def fake(*a):
+            self.launchctl_calls.append(a)
+            rc = 1 if a[0] == "bootstrap" and "morning.start" in a[-1] else 0
+            return type("R", (), {"returncode": rc, "stderr": "boom"})()
+        j.launchctl = fake
+        with unittest.mock.patch("jazz_settings.time.sleep"):
+            with self.assertRaises(j.ApplyError):
+                j.apply_all(self.new)
+        self.assertIn("START=08:00", (j.CONF_DIR / "morning.conf").read_text())      # conf 복구
+        self.assertTrue(self.legacy.exists())                                           # 기존 예약 유지
+        self.assertFalse((j.AGENTS / f"{j.PREFIX}morning.start.plist").exists())        # 새 예약 제거
+        self.assertEqual(json.loads(j.APPLIED.read_text()), self.old)                  # 적용 기록 그대로
+        self.assertEqual(self.admin_cmds, [])                                           # pmset 손대지 않음
+
+    def test_pmset_cancel_keeps_schedule_and_marks_pending(self):
+        self.sched = "Repeating power events:\n  wakepoweron at 7:55AM every day\n"
+        def cancel(cmd): raise RuntimeError("pmset 적용 취소/실패: User canceled")
+        j.run_admin = cancel
+        msgs, warn = j.apply_all(self.new)
+        self.assertIn("깨우기", warn)
+        self.assertIn("START=09:00", (j.CONF_DIR / "morning.conf").read_text())
+        self.assertEqual(json.loads(j.APPLIED.read_text()), self.new)                   # 예약은 적용된 것으로 기록
+        self.assertEqual(j.PMSET_STATE.read_text().strip(), "MTWRFSU 07:55:00")         # pmset 은 이전 값
+        p = j.config_payload()
+        self.assertTrue(p["pmset_pending"]); self.assertFalse(p["dirty"])
 
 
 class TestFiles(Base):
