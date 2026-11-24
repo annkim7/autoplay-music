@@ -17,6 +17,7 @@ CONF_DIR = BASE / "alarms"
 STATE_DIR = BASE / "state"
 APPLIED = STATE_DIR / "applied.json"
 PMSET_STATE = STATE_DIR / "pmset_applied.txt"
+LAUNCHD_BROKEN = STATE_DIR / "launchd_broken.json"   # 롤백 재등록까지 실패해 지금 예약되지 않은 라벨 (#19)
 LEGACY_CONF = BASE / "jazz.conf.v1"
 SCRIPT = BASE / "jazz.sh"
 LOG = BASE / "jazz.log"
@@ -182,6 +183,17 @@ def bootstrap(dom, p):
         time.sleep(1)
     raise RuntimeError(f"{p.name} 등록 실패: {r.stderr.strip()}")
 
+class RollbackFailed(Exception):
+    def __init__(self, cause, labels):
+        super().__init__(str(cause)); self.cause, self.labels = cause, labels
+
+def get_broken():
+    try: return json.loads(LAUNCHD_BROKEN.read_text(encoding="utf-8"))
+    except Exception: return []
+
+def set_broken(labels):
+    if labels or LAUNCHD_BROKEN.exists(): atomic_write(LAUNCHD_BROKEN, json.dumps(labels) + "\n")
+
 def apply_launchd(data):
     """새 예약을 먼저 등록·확인한 뒤, 필요 없는 예약과 기존(com.user.jazz 등) 예약을 백업·삭제"""
     dom, msgs = f"gui/{os.getuid()}", []
@@ -200,15 +212,23 @@ def apply_launchd(data):
             launchctl("bootout", f"{dom}/{label}")
             bootstrap(dom, p)
             msgs.append(f"예약 등록: {label}")
-    except Exception:
+    except Exception as e:
+        failed = []
         for label, p, old, loaded in reversed(changed):     # 이번에 바꾼 예약만 원래대로
-            launchctl("bootout", f"{dom}/{label}")
-            if old is None:
-                p.unlink(missing_ok=True)
-            else:
-                atomic_write(p, old)
-                if loaded: launchctl("bootstrap", dom, str(p))
+            try:
+                launchctl("bootout", f"{dom}/{label}")
+                if old is None:
+                    p.unlink(missing_ok=True)
+                else:
+                    atomic_write(p, old)
+                    if loaded: bootstrap(dom, p)              # 롤백도 재시도 + 결과 확인 (#19)
+            except Exception:
+                failed.append(label)
+        if failed:
+            set_broken(sorted(set(get_broken()) | set(failed)))
+            raise RollbackFailed(e, failed) from e
         raise
+    set_broken([])                                           # 모든 새 예약이 등록됨 → 이전 복구 실패 기록 해제
     # 여기까지 성공해야 옛 예약을 지움
     # (새 예약은 이미 동작 중이므로 정리 실패는 되돌리지 않고 경고만. 같은 알람이 겹쳐 실행돼도 jazz.sh 잠금이 막음)
     for p, pl in scan_agents():
@@ -309,6 +329,11 @@ def apply_all(data):
     try:
         write_confs(data); msgs.append("알람 설정 파일 생성")
         msgs += apply_launchd(data)
+    except RollbackFailed as e:
+        restore_confs(snap)
+        ids = ", ".join(l[len(PREFIX):] for l in e.labels)
+        raise ApplyError(msgs + [str(e.cause), f"예약 복구 실패: {ids} — 이 예약은 지금 등록되어 있지 않습니다. "
+                                 "알람 설정 파일은 되돌렸습니다. “저장하고 적용”을 다시 누르거나 launchctl 로 확인하세요."])
     except Exception as e:
         restore_confs(snap)
         raise ApplyError(msgs + [str(e), "예약과 알람 설정 파일을 적용 전 상태로 되돌렸습니다."])
@@ -342,7 +367,7 @@ def config_payload():
     data, warn = read_data()
     applied = read_applied()
     return {**data, "warning": warn, "dirty": applied is None or applied != validate(data)[0],
-            "pmset_pending": pmset_pending(applied)}
+            "pmset_pending": pmset_pending(applied), "launchd_broken": get_broken()}
 
 # ---------- HTTP ----------
 class H(http.server.BaseHTTPRequestHandler):
@@ -391,15 +416,17 @@ class H(http.server.BaseHTTPRequestHandler):
                     more, pm_warn = apply_all(clean)
                 except ApplyError as e:
                     return self.js({"ok": False, "errors": msgs + e.msgs,
-                                    "data": {**clean, "dirty": True, "pmset_pending": pmset_pending(read_applied())}}, 500)
+                                    "data": {**clean, "dirty": True, "pmset_pending": pmset_pending(read_applied()),
+                                             "launchd_broken": get_broken()}}, 500)
                 msgs[0] = "설정 저장"; msgs += more
                 if pm_warn:
                     return self.js({"ok": False, "partial": True, "errors": msgs + [pm_warn],
-                                    "data": {**clean, "dirty": False, "pmset_pending": True}})
+                                    "data": {**clean, "dirty": False, "pmset_pending": True, "launchd_broken": get_broken()}})
             else:
                 msgs.append("아직 예약에는 반영되지 않았습니다 — “저장하고 적용”을 누르세요.")
             return self.js({"ok": True, "messages": msgs, "data": {**clean, "dirty": self.path == "/api/save",
-                                                                   "pmset_pending": pmset_pending(read_applied())}})
+                                                                   "pmset_pending": pmset_pending(read_applied()),
+                                                                   "launchd_broken": get_broken()}})
         if self.path == "/api/test":
             errs = []
             a = validate_alarm(data.get("alarm"), 1, set(), errs)
