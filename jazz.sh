@@ -56,28 +56,45 @@ STATE="$DIR/state"; mkdir -p "$STATE"
 TABFILE="$STATE/$ID.tab"
 
 # ---------- 종료 ----------
+# state/<ID>.tab : 1줄째 탭 id, 2줄째 영상 id(v=...)
 if [ "$ACTION" = "stop" ]; then
-  TAB=$(cat "$TABFILE" 2>/dev/null)
-  if [ -z "$TAB" ]; then
+  if [ ! -s "$TABFILE" ]; then
     vlog "종료: 이 알람이 연 탭 기록이 없음"
   else
+    TAB=$(sed -n 1p "$TABFILE"); VID=$(sed -n 2p "$TABFILE")
+    # 탭 id는 문자열로 비교 (Brave가 문자열로 주거나 AppleScript 정수 범위를 넘는 경우 대비)
+    # id로 못 찾으면 이 알람이 재생한 영상 주소(v=영상id)로 한 번 더 찾음
     R=$(osascript -e 'on run argv' \
-      -e 'set tid to (item 1 of argv) as integer' \
+      -e 'set tid to item 1 of argv' \
+      -e 'set vid to item 2 of argv' \
       -e 'if application "Brave Browser" is not running then return "Brave 꺼져 있음"' \
       -e 'tell application "Brave Browser"' \
+      -e 'set seen to {}' \
       -e 'repeat with w in windows' \
       -e 'repeat with t in tabs of w' \
-      -e 'if id of t is tid then' \
+      -e 'set end of seen to (id of t as text)' \
+      -e 'if (id of t as text) is tid then' \
       -e 'close t' \
-      -e 'return "탭 닫음"' \
+      -e 'return "탭 닫음 (id 일치)"' \
       -e 'end if' \
       -e 'end repeat' \
       -e 'end repeat' \
+      -e 'if vid is not "" then' \
+      -e 'repeat with w in windows' \
+      -e 'repeat with t in tabs of w' \
+      -e 'if (URL of t) contains ("v=" & vid) then' \
+      -e 'close t' \
+      -e 'return "탭 닫음 (영상 주소 일치)"' \
+      -e 'end if' \
+      -e 'end repeat' \
+      -e 'end repeat' \
+      -e 'end if' \
+      -e 'set AppleScript'"'"'s text item delimiters to ","' \
+      -e 'return "탭을 찾지 못함 / 현재 탭 id: " & (seen as text)' \
       -e 'end tell' \
-      -e 'return "탭을 찾지 못함 (이미 닫힘)"' \
-      -e 'end run' "$TAB" 2>&1)
-    rm -f "$TABFILE"
-    vlog "종료: $R"
+      -e 'end run' "$TAB" "$VID" 2>&1)
+    vlog "종료: $R (기록된 id=$TAB, 영상=$VID)"
+    case "$R" in "탭 닫음"*|"Brave 꺼져 있음") rm -f "$TABFILE" ;; esac
   fi
   echo "===== 실행 종료 ====="; exit 0
 fi
@@ -123,7 +140,7 @@ done
 vlog "첫 영상 클릭: $CLICK"
 
 # 종료 시간에 닫을 수 있도록 이 탭의 id를 기록
-TAB=$(osascript -e 'tell application "Brave Browser" to return id of active tab of front window' 2>/dev/null)
+TAB=$(osascript -e 'tell application "Brave Browser" to return (id of active tab of front window) as text' 2>/dev/null)
 [ -n "$TAB" ] && echo "$TAB" > "$TABFILE"
 
 # 3. 영상 페이지(/watch)로 이동했는지 확인 (최대 30초)
@@ -134,6 +151,8 @@ for i in $(seq 1 15); do
   case "$LOC" in *"/watch"*) break ;; esac
 done
 vlog "현재 주소: $LOC"
+VID=$(printf '%s' "$LOC" | sed -n 's/.*[?&]v=\([^&]*\).*/\1/p')
+[ -n "$TAB" ] && printf '%s\n%s\n' "$TAB" "$VID" > "$TABFILE"
 
 # 4. 영상 페이지에서만 재생
 # 소리 있는 자동재생은 막히는 경우가 많으므로 음소거로 먼저 시작한 뒤 소리를 켬
