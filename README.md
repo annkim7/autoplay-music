@@ -32,7 +32,7 @@
 | **v3 외부 검수** | 레이스 컨디션, bash 3.2 한글 깨짐, 탭 가정 오류 등 | 잠금+중단 요청, 탭 고정, 저장/적용 분리 | [04-external-review](docs/04-v3-external-review.md) · [PR](https://github.com/annkim7/autoplay-music/pulls?q=is%3Apr) · [#7](https://github.com/annkim7/autoplay-music/issues/7)~[#13](https://github.com/annkim7/autoplay-music/issues/13) |
 | **v3.1 2차 검수** | 적용 도중 실패하면 부분 적용 상태로 남음, pmset 비교가 일부만 반영됨, 중단 요청 유실 | 적용 롤백, pmset 실제 값 해석, 잠금 뒤 정리 | [04-external-review](docs/04-v3-external-review.md) · [#17](https://github.com/annkim7/autoplay-music/issues/17) [#12](https://github.com/annkim7/autoplay-music/issues/12) [#19](https://github.com/annkim7/autoplay-music/issues/19) |
 
-버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` (노트 원문: [release-notes/](release-notes/))
+버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` → `v3.1` (노트 원문: [release-notes/](release-notes/))
 
 ## 기술적으로 흥미로웠던 문제
 

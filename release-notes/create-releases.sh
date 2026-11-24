@@ -1,5 +1,5 @@
 #!/bin/bash
-# 태그 + GitHub 릴리스 5개를 한 번에 만듭니다 (v0.1 ~ v3.0).
+# 태그 + GitHub 릴리스를 한 번에 만듭니다 (v0.1 ~ v3.1). 이미 있는 것은 건너뜁니다.
 # 사용:  bash release-notes/create-releases.sh
 # 필요:  gh (brew install gh) 로그인 상태 — gh auth login
 set -euo pipefail
@@ -16,6 +16,7 @@ RELEASES=(
 "v2.0|2d8fa35392f9e1d2bc6a6bee797d2afbe46960c3|v2.0 알람 여러 개 + 시작·종료 시간"
 "v2.1|21d16e1111be8ce130170555bbfb841a249f2ac9|v2.1 종료 시 탭을 찾지 못하는 문제 수정"
 "v3.0|297f3f346ebedbd703e44ecf4cfd50e10bc6ec2b|v3.0 외부 검수 반영"
+"v3.1|b93d08544414ad3716316d0b84bf37d28b0bed71|v3.1 2·3차 검수 반영 — 적용 롤백"
 )
 
 for r in "${RELEASES[@]}"; do
@@ -23,7 +24,7 @@ for r in "${RELEASES[@]}"; do
   if gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then
     echo "· $tag 이미 있음 — 건너뜀"; continue
   fi
-  latest="--latest=false"; [ "$tag" = "v3.0" ] && latest="--latest"
+  latest="--latest=false"; [ "$tag" = "v3.1" ] && latest="--latest"
   gh release create "$tag" -R "$REPO" --target "$sha" --title "$title" \
      --notes-file "$DIR/$tag.md" $latest
   echo "✓ $tag"
