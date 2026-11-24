@@ -1,5 +1,5 @@
 {
-  "wake_lead_min": 2,
+  "wake_lead_min": 5,
   "alarms": [
     {
       "id": "morning",
