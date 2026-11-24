@@ -4,6 +4,28 @@ exec >> "$HOME/scripts/jazz.log" 2>&1
 
 echo "===== $(date '+%Y-%m-%d %H:%M:%S') 실행 시작 ====="
 
+# 설정 불러오기 (jazz_settings.html 화면에서 편집 → jazz.conf)
+ENABLED=1; SEARCH_QUERY="jazz playlist"; VOLUME=""
+CONF="$(dirname "$0")/jazz.conf"
+[ -f "$CONF" ] && . "$CONF"
+if [ "$ENABLED" != "1" ]; then
+  echo "알람이 꺼져 있어 종료"; echo "===== 실행 종료 ====="; exit 0
+fi
+
+# 검색어를 URL 형식으로 변환 (한글 포함)
+urlencode() {
+  local LC_ALL=C s="$1" out="" c h i
+  for ((i=0; i<${#s}; i++)); do
+    c="${s:i:1}"
+    case "$c" in
+      [a-zA-Z0-9.~_-]) out+="$c" ;;
+      " ") out+="+" ;;
+      *) printf -v h '%%%02X' "'$c"; out+="$h" ;;
+    esac
+  done
+  echo "$out"
+}
+
 VAULT="$HOME/Documents/Obsidian/rules"
 VLOG="$VAULT/로그/재즈 자동재생 로그.md"
 vlog() {
@@ -19,8 +41,14 @@ js() {
 }
 
 # 1. 검색 결과 열기
-open -a "Brave Browser" "https://www.youtube.com/results?search_query=jazz+playlist"
-vlog "검색 결과 페이지 열기"
+# 볼륨 설정 (설정값이 있을 때만)
+if [ -n "$VOLUME" ]; then
+  osascript -e "set volume output volume $VOLUME without output muted"
+  vlog "볼륨 $VOLUME 으로 설정"
+fi
+
+open -a "Brave Browser" "https://www.youtube.com/results?search_query=$(urlencode "$SEARCH_QUERY")"
+vlog "검색 결과 페이지 열기 ($SEARCH_QUERY)"
 
 # 2. 검색 결과에 실제 영상 링크가 뜰 때까지 기다린 뒤 첫 영상 클릭 (최대 40초)
 CLICK=""

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>재즈 알람 설정</title>
+<style>
+  :root { --bg:#f6f4ef; --card:#fff; --ink:#1f1d1a; --muted:#7a746b; --line:#e5e0d6; --accent:#b4562f; --ok:#2f7a4b; --err:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#191816; --card:#232220; --ink:#eeeae2; --muted:#9a948a; --line:#36332f; --accent:#e08a5e; --ok:#6cc08f; --err:#f08a80; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 -apple-system, "Apple SD Gothic Neo", sans-serif; }
+  main { max-width:720px; margin:40px auto; padding:0 20px; }
+  h1 { font-size:24px; margin:0 0 4px; } .sub { color:var(--muted); margin:0 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px 22px; margin-bottom:16px; }
+  .card h2 { font-size:13px; letter-spacing:.04em; color:var(--muted); margin:0 0 14px; font-weight:600; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:10px 0; border-top:1px solid var(--line); }
+  .row:first-of-type { border-top:0; }
+  .row label { font-weight:500; } .hint { color:var(--muted); font-size:13px; }
+  input[type=time], input[type=number], input[type=text] { font:inherit; color:inherit; background:transparent; border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
+  input[type=time] { font-size:22px; font-variant-numeric:tabular-nums; }
+  input[type=text] { width:260px; } input[type=number] { width:80px; }
+  .days { display:flex; gap:6px; }
+  .days button { width:38px; height:38px; border-radius:50%; border:1px solid var(--line); background:transparent; color:var(--ink); font:inherit; cursor:pointer; }
+  .days button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .switch { position:relative; width:46px; height:26px; } .switch input { opacity:0; width:0; height:0; }
+  .switch span { position:absolute; inset:0; background:var(--line); border-radius:26px; cursor:pointer; transition:.2s; }
+  .switch span:before { content:""; position:absolute; width:20px; height:20px; left:3px; top:3px; background:#fff; border-radius:50%; transition:.2s; }
+  .switch input:checked + span { background:var(--accent); } .switch input:checked + span:before { transform:translateX(20px); }
+  .vol { display:flex; align-items:center; gap:10px; } .vol output { width:34px; text-align:right; font-variant-numeric:tabular-nums; }
+  .summary { font-size:14px; color:var(--muted); margin-top:6px; } .summary b { color:var(--ink); }
+  .actions { display:flex; gap:10px; flex-wrap:wrap; margin:4px 0 16px; }
+  .btn { font:inherit; padding:9px 16px; border-radius:9px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  .btn:disabled { opacity:.5; cursor:wait; }
+  #msg { min-height:22px; font-size:14px; white-space:pre-line; } #msg.ok { color:var(--ok); } #msg.err { color:var(--err); }
+  pre { margin:0; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font:12px/1.45 ui-monospace, Menlo, monospace; white-space:pre-wrap; max-height:260px; overflow:auto; }
+  .status h3 { font-size:13px; margin:14px 0 6px; } .status h3:first-of-type { margin-top:0; }
+  .warn { font-size:13px; color:var(--muted); margin-top:10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎷 재즈 알람 설정</h1>
+  <p class="sub">jazz.sh 실행 시각과 pmset 깨우기를 한곳에서 관리합니다.</p>
+
+  <section class="card">
+    <h2>알람</h2>
+    <div class="row"><label for="enabled">알람 사용</label><label class="switch"><input type="checkbox" id="enabled"><span></span></label></div>
+    <div class="row"><label for="time">알람 시간</label><input type="time" id="time" required></div>
+    <div class="row"><label>반복 요일</label><div class="days" id="days"></div></div>
+    <div class="row"><div><label for="lead">미리 깨우기</label><div class="hint">잠자기 상태의 Mac을 알람 몇 분 전에 깨울지 (pmset)</div></div><div><input type="number" id="lead" min="0" max="60"> 분 전</div></div>
+    <div class="summary" id="summary"></div>
+  </section>
+
+  <section class="card">
+    <h2>재생</h2>
+    <div class="row"><label for="query">YouTube 검색어</label><input type="text" id="query" maxlength="200"></div>
+    <div class="row"><div><label for="volCtl">볼륨 맞추기</label><div class="hint">끄면 현재 시스템 볼륨을 그대로 둡니다</div></div>
+      <div class="vol"><label class="switch"><input type="checkbox" id="volCtl"><span></span></label><input type="range" id="vol" min="0" max="100"><output id="volOut"></output></div></div>
+  </section>
+
+  <div class="actions">
+    <button class="btn primary" id="apply">저장하고 적용</button>
+    <button class="btn" id="save">설정만 저장</button>
+    <button class="btn" id="test">지금 테스트 실행</button>
+  </div>
+  <div id="msg"></div>
+
+  <section class="card status">
+    <h2>현재 상태 <button class="btn" id="refresh" style="float:right;padding:2px 10px;font-size:12px">새로고침</button></h2>
+    <h3>pmset 예약 (pmset -g sched)</h3><pre id="pmset">…</pre>
+    <h3>launchd 실행 예약</h3><pre id="agent">…</pre>
+    <h3>최근 로그 (jazz.log)</h3><pre id="log">…</pre>
+    <p class="warn">※ “저장하고 적용”을 누르면 macOS 관리자 암호 창이 뜹니다 (pmset은 관리자 권한 필요). pmset의 반복 예약은 깨우기·잠자기를 통틀어 한 세트만 저장되므로, 따로 만들어 둔 반복 잠자기/종료 예약이 있으면 덮어써집니다.</p>
+  </section>
+</main>
+<script>
+const TOKEN = "__TOKEN__";
+const DAY_KEYS = ["M","T","W","R","F","S","U"], DAY_KO = ["월","화","수","목","금","토","일"];
+const $ = id => document.getElementById(id);
+let days = new Set();
+
+DAY_KEYS.forEach((k, i) => {
+  const b = document.createElement("button"); b.type = "button"; b.textContent = DAY_KO[i]; b.dataset.k = k;
+  b.onclick = () => { days.has(k) ? days.delete(k) : days.add(k); render(); };
+  $("days").appendChild(b);
+});
+
+function form() {
+  return { ENABLED: $("enabled").checked ? "1" : "0", ALARM_TIME: $("time").value,
+    DAYS: DAY_KEYS.filter(k => days.has(k)).join(""), WAKE_LEAD_MIN: $("lead").value,
+    SEARCH_QUERY: $("query").value.trim(), VOLUME: $("volCtl").checked ? $("vol").value : "" };
+}
+function render() {
+  document.querySelectorAll("#days button").forEach(b => b.classList.toggle("on", days.has(b.dataset.k)));
+  $("vol").disabled = !$("volCtl").checked; $("volOut").textContent = $("volCtl").checked ? $("vol").value : "—";
+  const f = form();
+  if (f.ENABLED !== "1") { $("summary").innerHTML = "알람이 <b>꺼져</b> 있습니다."; return; }
+  const [h, m] = (f.ALARM_TIME || "00:00").split(":").map(Number);
+  let w = h * 60 + m - Number(f.WAKE_LEAD_MIN || 0); if (w < 0) w += 1440;
+  const wt = String(Math.floor(w / 60)).padStart(2, "0") + ":" + String(w % 60).padStart(2, "0");
+  const dl = f.DAYS.length === 7 ? "매일" : DAY_KEYS.filter(k => days.has(k)).map(k => DAY_KO[DAY_KEYS.indexOf(k)]).join("·");
+  $("summary").innerHTML = `<b>${dl} ${f.ALARM_TIME}</b>에 재즈 재생 · <b>${wt}</b>에 Mac 깨우기`;
+}
+function say(text, cls) { $("msg").textContent = text; $("msg").className = cls || ""; }
+
+async function load() {
+  const r = await fetch("/api/config"); const { config: c } = await r.json();
+  $("enabled").checked = c.ENABLED === "1"; $("time").value = c.ALARM_TIME; days = new Set(c.DAYS.split(""));
+  $("lead").value = c.WAKE_LEAD_MIN; $("query").value = c.SEARCH_QUERY;
+  $("volCtl").checked = c.VOLUME !== ""; $("vol").value = c.VOLUME || 50; render();
+}
+async function loadStatus() {
+  try { const s = await (await fetch("/api/status")).json();
+    $("pmset").textContent = s.pmset; $("agent").textContent = s.agent; $("log").textContent = s.log || "(로그 없음)";
+    $("log").scrollTop = $("log").scrollHeight;
+  } catch { $("pmset").textContent = "설정 서버에 연결할 수 없습니다. jazz_settings.command 를 실행하세요."; }
+}
+async function post(path, label) {
+  document.querySelectorAll(".actions .btn").forEach(b => b.disabled = true); say(label + "…");
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Token": TOKEN }, body: JSON.stringify(form()) });
+    const j = await r.json();
+    j.ok ? say("✓ " + j.messages.join("\n✓ "), "ok") : say(j.errors.join("\n"), "err");
+  } catch (e) { say("설정 서버에 연결할 수 없습니다: " + e, "err"); }
+  document.querySelectorAll(".actions .btn").forEach(b => b.disabled = false); loadStatus();
+}
+["enabled","time","lead","query","volCtl","vol"].forEach(id => $(id).addEventListener("input", render));
+$("apply").onclick = () => post("/api/apply", "적용 중 (관리자 암호 창을 확인하세요)");
+$("save").onclick = () => post("/api/save", "저장 중");
+$("test").onclick = () => { post("/api/test", "실행 중"); setTimeout(loadStatus, 30000); };
+$("refresh").onclick = loadStatus;
+load(); loadStatus();
+</script>
+</body>
+</html>
