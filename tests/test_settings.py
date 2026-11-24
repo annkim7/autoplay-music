@@ -1,5 +1,5 @@
 """jazz_settings.py 단위·통합 테스트 (macOS 명령은 가짜로 대체). 실행: python3 -m unittest -v tests/test_settings.py"""
-import http.server, json, os, plistlib, sys, tempfile, threading, unittest, urllib.error, urllib.request
+import http.server, json, os, plistlib, sys, tempfile, threading, unittest, unittest.mock, urllib.error, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,19 +85,38 @@ class TestSchedule(Base):
 
 class TestPmset(Base):
     def test_parse(self):
-        self.assertTrue(j.has_repeat_wake("Repeating power events:\n  wakepoweron at 7:55AM every day\n"))
-        self.assertFalse(j.has_repeat_wake("Scheduled power events:\n [0]  wake at 11/25/2026 09:00:00"))
-        self.assertFalse(j.has_repeat_wake("Repeating power events:\n  sleep at 11:00PM every day"))
+        P = j.parse_repeat_wake
+        self.assertEqual(P("Repeating power events:\n  wakepoweron at 7:55AM every day\n"), ("MTWRFSU", "07:55:00"))
+        self.assertEqual(P("Repeating power events:\n  wakepoweron at 9:58PM weekdays only\n"), ("MTWRF", "21:58:00"))
+        self.assertEqual(P("Repeating power events:\n  wake at 12:05AM weekends only\n"), ("SU", "00:05:00"))
+        self.assertEqual(P("Repeating power events:\n  wakepoweron at 12:30PM Monday Wednesday Friday\n"), ("MWF", "12:30:00"))
+        self.assertIsNone(P("Scheduled power events:\n [0]  wake at 11/25/2026 09:00:00"))
+        self.assertIsNone(P("Repeating power events:\n  sleep at 11:00PM every day"))
+        self.assertEqual(P("Repeating power events:\n  wakepoweron at 7:55AM ??\n"), "unknown")
+
+    def test_reapply_when_user_changed_time(self):      # #12: 존재 여부만 보면 건너뛰던 경우
+        c, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(start="08:00", end="", wake=True)]})
+        j.PMSET_STATE.parent.mkdir(parents=True, exist_ok=True); j.PMSET_STATE.write_text("MTWRFSU 07:55:00\n")
+        self.sched = "Repeating power events:\n  wakepoweron at 6:00AM every day\n"
+        j.apply_pmset(c)
+        self.assertEqual(self.admin_cmds, ["/usr/bin/pmset repeat wakeorpoweron MTWRFSU 07:55:00"])
+
+    def test_reapply_when_format_unknown(self):
+        c, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(start="08:00", end="", wake=True)]})
+        self.sched = "Repeating power events:\n  wakepoweron at 7:55AM ??\n"
+        j.apply_pmset(c)
+        self.assertEqual(len(self.admin_cmds), 1)
 
     def test_whitelist(self):
         with self.assertRaises(RuntimeError):
             self._run_admin("/usr/bin/pmset repeat cancel; rm -rf /")
 
-    def test_skip_when_same_and_present(self):
+    def test_skip_when_actual_matches(self):
         c, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(start="08:00", end="", wake=True)]})
         self.sched = "Repeating power events:\n  wakepoweron at 7:55AM every day\n"
         j.apply_pmset(c); j.apply_pmset(c)
-        self.assertEqual(self.admin_cmds, ["/usr/bin/pmset repeat wakeorpoweron MTWRFSU 07:55:00"])
+        self.assertEqual(self.admin_cmds, [])          # 실제 값이 이미 같으면 암호 창 없음
+        self.assertEqual(j.PMSET_STATE.read_text().strip(), "MTWRFSU 07:55:00")
 
     def test_cancel_existing_when_no_wake(self):
         c, _ = j.validate({"alarms": [self.alarm()]})
@@ -125,6 +144,92 @@ class TestLaunchd(Base):
         self.assertFalse(legacy.exists()); self.assertTrue(other.exists())
         self.assertTrue((j.BASE / "launchagent_backup_com.user.jazz.plist").exists())
         self.assertTrue((j.AGENTS / f"{j.PREFIX}sleep.stop.plist").exists())
+
+
+def apply_fixture(t):
+    """TestApply 계열 공통 준비: 기존 com.user.jazz 예약 + 08:00 로 적용된 상태"""
+    j.AGENTS.mkdir()
+    t.legacy = j.AGENTS / "com.user.jazz.plist"
+    t.legacy.write_bytes(plistlib.dumps({"Label": "com.user.jazz", "ProgramArguments": ["/bin/bash", str(j.SCRIPT)]}))
+    t.old, _ = j.validate({"wake_lead_min": 5, "alarms": [t.alarm(id="morning", start="08:00", end="", wake=True)]})
+    j.write_confs(t.old)
+    j.atomic_write(j.APPLIED, json.dumps(t.old))
+    j.atomic_write(j.PMSET_STATE, "MTWRFSU 07:55:00\n")
+    t.new, _ = j.validate({"wake_lead_min": 5, "alarms": [t.alarm(id="morning", start="09:00", end="", wake=True)]})
+
+
+class TestApply(Base):
+    """#17: 적용 도중 실패하면 부분 적용 상태로 남지 않아야 함"""
+    def setUp(self):
+        super().setUp()
+        apply_fixture(self)
+
+    def test_launchd_failure_rolls_back(self):
+        def fake(*a):
+            self.launchctl_calls.append(a)
+            rc = 1 if a[0] == "bootstrap" and "morning.start" in a[-1] else 0
+            return type("R", (), {"returncode": rc, "stderr": "boom"})()
+        j.launchctl = fake
+        with unittest.mock.patch("jazz_settings.time.sleep"):
+            with self.assertRaises(j.ApplyError):
+                j.apply_all(self.new)
+        self.assertIn("START=08:00", (j.CONF_DIR / "morning.conf").read_text())      # conf 복구
+        self.assertTrue(self.legacy.exists())                                           # 기존 예약 유지
+        self.assertFalse((j.AGENTS / f"{j.PREFIX}morning.start.plist").exists())        # 새 예약 제거
+        self.assertEqual(json.loads(j.APPLIED.read_text()), self.old)                  # 적용 기록 그대로
+        self.assertEqual(self.admin_cmds, [])                                           # pmset 손대지 않음
+
+    def test_pmset_cancel_keeps_schedule_and_marks_pending(self):
+        self.sched = "Repeating power events:\n  wakepoweron at 7:55AM every day\n"
+        def cancel(cmd): raise RuntimeError("pmset 적용 취소/실패: User canceled")
+        j.run_admin = cancel
+        j.atomic_write(j.DATA, json.dumps(self.new))  # 서버 route 가 먼저 저장하는 초안
+        msgs, warn = j.apply_all(self.new)
+        self.assertIn("깨우기", warn)
+        self.assertIn("START=09:00", (j.CONF_DIR / "morning.conf").read_text())
+        self.assertEqual(json.loads(j.APPLIED.read_text()), self.new)                   # 예약은 적용된 것으로 기록
+        self.assertEqual(j.PMSET_STATE.read_text().strip(), "MTWRFSU 07:55:00")         # pmset 은 이전 값
+        p = j.config_payload()
+        self.assertTrue(p["pmset_pending"]); self.assertFalse(p["dirty"])
+
+
+class TestRollbackFailure(Base):
+    """#19: 롤백 재등록까지 실패하면 '복구됨'이 아니라 '복구 실패'를 분명히 알려야 함"""
+    def setUp(self):
+        super().setUp()
+        apply_fixture(self)
+        self.label = f"{j.PREFIX}morning.start"
+        self.old_plist = plistlib.dumps({"Label": self.label, "ProgramArguments": ["/bin/bash", str(j.SCRIPT), "start", "morning"],
+                                         "StartCalendarInterval": {"Hour": 8, "Minute": 0}})
+        (j.AGENTS / f"{self.label}.plist").write_bytes(self.old_plist)    # 이전에 적용·로드돼 있던 예약
+        self.boot = []
+        def fake(*a):
+            self.launchctl_calls.append(a)
+            if a[0] == "bootstrap":
+                self.boot.append(a)
+                return type("R", (), {"returncode": 1, "stderr": "Bootstrap failed: 5: Input/output error"})()
+            return type("R", (), {"returncode": 0, "stderr": ""})()      # print: 로드돼 있음
+        j.launchctl = fake
+
+    def test_rollback_bootstrap_failure_is_reported(self):
+        with unittest.mock.patch("jazz_settings.time.sleep"):
+            with self.assertRaises(j.ApplyError) as cm:
+                j.apply_all(self.new)
+        text = "\n".join(cm.exception.msgs)
+        self.assertIn("예약 복구 실패", text)
+        self.assertIn("morning.start", text)
+        self.assertNotIn("적용 전 상태로 되돌렸습니다", text)
+        self.assertGreaterEqual(len(self.boot), 6)                              # 적용 3회 + 롤백도 재시도 3회
+        self.assertEqual((j.AGENTS / f"{self.label}.plist").read_bytes(), self.old_plist)   # plist 는 이전 내용
+        self.assertIn(self.label, j.config_payload()["launchd_broken"])        # 화면 배너용
+
+    def test_broken_cleared_after_successful_apply(self):
+        with unittest.mock.patch("jazz_settings.time.sleep"):
+            with self.assertRaises(j.ApplyError):
+                j.apply_all(self.new)
+        j.launchctl = lambda *a: type("R", (), {"returncode": 0, "stderr": ""})()
+        j.apply_all(self.new)
+        self.assertEqual(j.config_payload()["launchd_broken"], [])
 
 
 class TestFiles(Base):

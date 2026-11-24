@@ -53,6 +53,8 @@
   <h1>🎷 재즈 알람 설정</h1>
   <p class="sub">알람마다 시작·종료 시간과 검색어를 정할 수 있습니다. 바꾼 뒤 “저장하고 적용”을 누르세요.</p>
   <div class="banner err" id="warnBanner"></div>
+  <div class="banner err" id="brokenBanner"></div>
+  <div class="banner err" id="pmsetBanner">예약은 적용됐지만 Mac 깨우기(pmset)는 아직 적용되지 않았습니다. “저장하고 적용”을 다시 누르고 암호 창에서 승인하세요.</div>
   <div class="banner" id="dirtyBanner">아직 예약에 적용되지 않은 변경이 있습니다. “저장하고 적용”을 눌러야 실제 알람이 바뀝니다.</div>
 
   <div id="alarms"></div>
@@ -166,6 +168,18 @@ function render() {
   $("lead").value = state.wake_lead_min;
 }
 
+function applyData(d) {
+  state = { wake_lead_min: d.wake_lead_min, alarms: d.alarms }; unsaved = false;
+  $("dirtyBanner").classList.toggle("show", !!d.dirty);
+  $("pmsetBanner").classList.toggle("show", !!d.pmset_pending);
+  showBroken(d.launchd_broken);
+  render();
+}
+function showBroken(labels) {
+  const b = $("brokenBanner"), n = (labels || []).length;
+  b.textContent = n ? `예약 복구 실패: ${labels.join(", ")} — 이 예약은 지금 등록되어 있지 않습니다. “저장하고 적용”을 다시 누르세요.` : "";
+  b.classList.toggle("show", n > 0);
+}
 function say(text, cls) { $("msg").textContent = text; $("msg").className = cls || ""; }
 
 async function load() {
@@ -175,6 +189,8 @@ async function load() {
     state = { wake_lead_min: d.wake_lead_min, alarms: d.alarms };
     $("warnBanner").textContent = d.warning || ""; $("warnBanner").classList.toggle("show", !!d.warning);
     $("dirtyBanner").classList.toggle("show", !!d.dirty);
+    $("pmsetBanner").classList.toggle("show", !!d.pmset_pending);
+    showBroken(d.launchd_broken);
     render();
   } catch (e) { say("설정을 불러오지 못했습니다. jazz_settings.command 로 설정 서버를 실행한 뒤 새로고침하세요. (" + e.message + ")", "err"); }
 }
@@ -193,9 +209,8 @@ async function post(path, label, body) {
     if (!j) say(r.status === 403 ? "설정 서버가 다시 시작됐습니다. 페이지를 새로고침하세요." : "서버 오류 (HTTP " + r.status + ")", "err");
     else if (j.ok) {
       say("✓ " + j.messages.join("\n✓ "), "ok");
-      if (j.data) { state = { wake_lead_min: j.data.wake_lead_min, alarms: j.data.alarms }; unsaved = false;
-        $("dirtyBanner").classList.toggle("show", !!j.data.dirty); render(); }
-    } else { say(j.errors.join("\n"), "err"); if (j.data) { state = { wake_lead_min: j.data.wake_lead_min, alarms: j.data.alarms }; unsaved = false; render(); } }
+      if (j.data) applyData(j.data);
+    } else { say(j.errors.join("\n"), j.partial ? "" : "err"); if (j.data) applyData(j.data); }
   } catch (e) { say("설정 서버에 연결할 수 없습니다. jazz_settings.command 를 실행했는지 확인하세요. (" + e.message + ")", "err"); }
   btns.forEach(b => b.disabled = false); setTimeout(loadStatus, 500);
 }

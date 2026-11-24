@@ -19,7 +19,7 @@
 | **기술** | Bash(macOS 3.2 호환), AppleScript, launchd, pmset, Python 표준 라이브러리 HTTP 서버, Vanilla JS |
 | **기간** | 2026-11-01 파일럿 → 11-24 v3 (실사용 23일분 로그 기반) |
 | **역할 분담** | 나: 요구사항·판단·실기기 테스트·리뷰 조율 / Claude: 구현·문서 / 검수 AI: 독립 리뷰 ([자세히](docs/ai-collaboration.md)) |
-| **테스트** | 시나리오 21개 + 단위·통합 25개, CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
+| **테스트** | 시나리오 24개 + 단위·통합 31개, CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
 
 ## 진행 과정
 
@@ -30,6 +30,7 @@
 | **v2 다중 알람** | 저녁 알람(22:00~00:00) 요청 | 알람별 start/stop 예약, 늦은 실행 건너뛰기 | [03-multi-alarm](docs/03-v2-multi-alarm.md) · [#5](https://github.com/annkim7/autoplay-music/issues/5) |
 | **v2.1** | 종료 테스트 실패 (실기기 테스트) | 탭 id 문자열 비교 | [#6](https://github.com/annkim7/autoplay-music/issues/6) |
 | **v3 외부 검수** | 레이스 컨디션, bash 3.2 한글 깨짐, 탭 가정 오류 등 | 잠금+중단 요청, 탭 고정, 저장/적용 분리 | [04-external-review](docs/04-v3-external-review.md) · [PR](https://github.com/annkim7/autoplay-music/pulls?q=is%3Apr) · [#7](https://github.com/annkim7/autoplay-music/issues/7)~[#13](https://github.com/annkim7/autoplay-music/issues/13) |
+| **v3.1 2차 검수** | 적용 도중 실패하면 부분 적용 상태로 남음, pmset 비교가 일부만 반영됨, 중단 요청 유실 | 적용 롤백, pmset 실제 값 해석, 잠금 뒤 정리 | [04-external-review](docs/04-v3-external-review.md) · [#17](https://github.com/annkim7/autoplay-music/issues/17) [#12](https://github.com/annkim7/autoplay-music/issues/12) [#19](https://github.com/annkim7/autoplay-music/issues/19) |
 
 버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` (노트 원문: [release-notes/](release-notes/))
 
@@ -108,8 +109,8 @@ flowchart TB
 ## 테스트
 
 ```bash
-bash tests/test_jazz.sh                       # 시나리오 21개 (가짜 osascript/date/sleep)
-python3 -m unittest -v tests/test_settings.py  # 단위·통합 25개
+bash tests/test_jazz.sh                       # 시나리오 24개 (가짜 osascript/date/sleep)
+python3 -m unittest -v tests/test_settings.py  # 단위·통합 31개
 ```
 macOS 없이도 돌아가도록 `tests/fakebin/`에 가짜 명령을 두었습니다. 같은 테스트를 v2.1 코드에 돌리면 18개가 실패합니다. 테스트가 실제 버그를 잡는다는 확인입니다.
 실제 Brave, launchd, pmset 동작은 [#15 실기기 검증 체크리스트](https://github.com/annkim7/autoplay-music/issues/15)로 따로 관리합니다.

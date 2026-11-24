@@ -92,5 +92,18 @@ teardown
 echo "10. 잘못된 알람 ID 거부"
 setup; run 00:00 1 start "../x"; ok "거부" 'log | grep -q "잘못된 알람 ID"'; teardown
 
+echo "11. 실행 중 stop 과 두 번째 start 가 겹쳐도 중단 요청이 사라지지 않음 (#12)"
+setup
+FAKE_SLEEP=0.6 run 22:00 1 start sleep & SA=$!
+"$REAL_SLEEP" 1.0
+run 22:01 1 stop sleep & SS=$!
+"$REAL_SLEEP" 0.1
+run 22:01 1 start sleep          # 재생 테스트 연타 같은 두 번째 start
+wait $SA $SS
+ok "두 번째 start 는 건너뜀" 'log | grep -q "이미 실행 중"'
+ok "첫 start 가 중단 요청을 받음" 'log | grep -q "종료 요청을 받아 시작을 중단"'
+ok "중단 후 재생 시도 없음" '! log | grep -q "재생 시도"'
+teardown
+
 echo; echo "결과: $PASS 통과, $FAIL 실패"
 [ "$FAIL" = 0 ]
