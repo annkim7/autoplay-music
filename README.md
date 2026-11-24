@@ -31,7 +31,7 @@
 | **v2.1** | 종료 테스트 실패 (실기기 테스트) | 탭 id 문자열 비교 | [#6](https://github.com/annkim7/autoplay-music/issues/6) |
 | **v3 외부 검수** | 레이스 컨디션, bash 3.2 한글 깨짐, 탭 가정 오류 등 | 잠금+중단 요청, 탭 고정, 저장/적용 분리 | [04-external-review](docs/04-v3-external-review.md) · [PR](https://github.com/annkim7/autoplay-music/pulls?q=is%3Apr) · [#7](https://github.com/annkim7/autoplay-music/issues/7)~[#13](https://github.com/annkim7/autoplay-music/issues/13) |
 
-각 단계는 태그로도 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → (PR) v3
+버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` (노트 원문: [release-notes/](release-notes/))
 
 ## 기술적으로 흥미로웠던 문제
 
