@@ -44,12 +44,16 @@
   pre { margin:0; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font:12px/1.45 ui-monospace, Menlo, monospace; white-space:pre-wrap; max-height:260px; overflow:auto; }
   .status h3 { font-size:13px; margin:14px 0 6px; } .status h3:first-of-type { margin-top:0; }
   .warn { font-size:13px; color:var(--muted); margin-top:10px; }
+  .banner { display:none; border:1px solid var(--accent); color:var(--accent); border-radius:10px; padding:10px 14px; margin-bottom:14px; font-size:14px; }
+  .banner.show { display:block; } .banner.err { border-color:var(--err); color:var(--err); }
 </style>
 </head>
 <body>
 <main>
   <h1>🎷 재즈 알람 설정</h1>
   <p class="sub">알람마다 시작·종료 시간과 검색어를 정할 수 있습니다. 바꾼 뒤 “저장하고 적용”을 누르세요.</p>
+  <div class="banner err" id="warnBanner"></div>
+  <div class="banner" id="dirtyBanner">아직 예약에 적용되지 않은 변경이 있습니다. “저장하고 적용”을 눌러야 실제 알람이 바뀝니다.</div>
 
   <div id="alarms"></div>
   <button class="btn add" id="add">＋ 알람 추가</button>
@@ -95,7 +99,7 @@
     <div class="row"><div><label>Mac 깨우기</label><div class="hint">잠자기 중이어도 시작 전에 깨움 (알람 하나만)</div></div>
       <label class="switch"><input type="checkbox" data-f="wake"><span></span></label></div>
     <div class="summary"></div>
-    <div class="mini"><button class="btn sm" data-act="test">▶ 지금 재생 테스트</button><button class="btn sm" data-act="stop">■ 종료 테스트</button></div>
+    <div class="mini"><button class="btn sm" data-act="test">▶ 지금 재생 테스트</button><button class="btn sm" data-act="stop">■ 테스트 탭 닫기</button><span class="hint">테스트는 화면의 현재 값으로 실행 (저장 불필요)</span></div>
   </section>
 </template>
 
@@ -103,7 +107,10 @@
 const TOKEN = "__TOKEN__";
 const DAY_KEYS = ["M","T","W","R","F","S","U"], DAY_KO = ["월","화","수","목","금","토","일"];
 const $ = id => document.getElementById(id);
-let state = { wake_lead_min: 2, alarms: [] };
+let state = { wake_lead_min: 5, alarms: [] };
+let unsaved = false;   // 화면에서 바꾸고 아직 저장 안 함
+const touch = () => { unsaved = true; $("dirtyBanner").classList.add("show"); };
+window.addEventListener("beforeunload", e => { if (unsaved) { e.preventDefault(); e.returnValue = ""; } });
 
 const toMin = t => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
 const fmt = m => { m = ((m % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
@@ -112,8 +119,8 @@ const dayLabel = d => d.length === 7 ? "매일" : DAY_KEYS.filter(k => d.include
 function summary(a) {
   if (!a.enabled) return "알람이 <b>꺼져</b> 있습니다.";
   if (!a.days) return "요일을 선택하세요.";
-  let s = `<b>${dayLabel(a.days)} ${a.start}</b> “${esc(a.query)}” 재생`;
-  if (a.end) s += ` → <b>${a.end}${toMin(a.end) <= toMin(a.start) ? " (다음날)" : ""}</b> 탭 닫기`;
+  let s = `<b>${esc(dayLabel(a.days))} ${esc(a.start)}</b> “${esc(a.query)}” 재생`;
+  if (a.end) s += ` → <b>${esc(a.end)}${toMin(a.end) <= toMin(a.start) ? " (다음날)" : ""}</b> 탭 닫기`;
   if (a.wake) s += ` · <b>${fmt(toMin(a.start) - Number(state.wake_lead_min || 0))}</b>에 Mac 깨우기`;
   return s;
 }
@@ -133,12 +140,12 @@ function render() {
     DAY_KEYS.forEach((k, i) => {
       const b = document.createElement("button"); b.type = "button"; b.textContent = DAY_KO[i];
       b.classList.toggle("on", a.days.includes(k));
-      b.onclick = () => { a.days = DAY_KEYS.filter(x => x === k ? !a.days.includes(k) : a.days.includes(x)).join(""); render(); };
+      b.onclick = () => { a.days = DAY_KEYS.filter(x => x === k ? !a.days.includes(k) : a.days.includes(x)).join(""); touch(); render(); };
       el.querySelector(".days").appendChild(b);
     });
     el.querySelector(".summary").innerHTML = summary(a);
 
-    const upd = (fn, rerender = true) => e => { fn(e.target); rerender ? render() : el.querySelector(".summary").innerHTML = summary(a); };
+    const upd = (fn, rerender = true) => e => { fn(e.target); touch(); rerender ? render() : el.querySelector(".summary").innerHTML = summary(a); };
     f("enabled").onchange = upd(t => a.enabled = t.checked);
     f("name").oninput = upd(t => a.name = t.value, false);
     f("start").onchange = upd(t => a.start = t.value || a.start);
@@ -150,10 +157,10 @@ function render() {
     f("wake").onchange = upd(t => { if (t.checked) state.alarms.forEach(x => x.wake = false); a.wake = t.checked; });
     el.querySelector('[data-act="del"]').onclick = () => {
       if (state.alarms.length === 1) return say("알람이 하나 이상 있어야 합니다.", "err");
-      state.alarms.splice(idx, 1); render(); say("삭제됨 — “저장하고 적용”을 눌러야 반영됩니다.");
+      state.alarms.splice(idx, 1); touch(); render(); say("삭제됨 — “저장하고 적용”을 눌러야 반영됩니다.");
     };
-    el.querySelector('[data-act="test"]').onclick = () => post("/api/test", "재생 테스트", { id: a.id });
-    el.querySelector('[data-act="stop"]').onclick = () => post("/api/stop", "종료 테스트", { id: a.id });
+    el.querySelector('[data-act="test"]').onclick = () => post("/api/test", "재생 테스트", { alarm: a });
+    el.querySelector('[data-act="stop"]').onclick = () => post("/api/stop", "테스트 탭 닫기", {});
     box.appendChild(el);
   });
   $("lead").value = state.wake_lead_min;
@@ -161,7 +168,16 @@ function render() {
 
 function say(text, cls) { $("msg").textContent = text; $("msg").className = cls || ""; }
 
-async function load() { state = await (await fetch("/api/config")).json(); render(); }
+async function load() {
+  try {
+    const r = await fetch("/api/config"); if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    state = { wake_lead_min: d.wake_lead_min, alarms: d.alarms };
+    $("warnBanner").textContent = d.warning || ""; $("warnBanner").classList.toggle("show", !!d.warning);
+    $("dirtyBanner").classList.toggle("show", !!d.dirty);
+    render();
+  } catch (e) { say("설정을 불러오지 못했습니다. jazz_settings.command 로 설정 서버를 실행한 뒤 새로고침하세요. (" + e.message + ")", "err"); }
+}
 async function loadStatus() {
   try { const s = await (await fetch("/api/status")).json();
     $("pmset").textContent = s.pmset; $("agent").textContent = s.agent; $("log").textContent = s.log || "(로그 없음)";
@@ -172,18 +188,23 @@ async function post(path, label, body) {
   const btns = document.querySelectorAll(".btn"); btns.forEach(b => b.disabled = true); say(label + "…");
   try {
     const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Token": TOKEN }, body: JSON.stringify(body || state) });
-    const j = await r.json();
-    if (j.ok) { say("✓ " + j.messages.join("\n✓ "), "ok"); if (j.data) { state = j.data; render(); } }
-    else say(j.errors.join("\n"), "err");
-  } catch (e) { say("설정 서버에 연결할 수 없습니다: " + e, "err"); }
+    let j = null;
+    if ((r.headers.get("Content-Type") || "").includes("application/json")) j = await r.json();
+    if (!j) say(r.status === 403 ? "설정 서버가 다시 시작됐습니다. 페이지를 새로고침하세요." : "서버 오류 (HTTP " + r.status + ")", "err");
+    else if (j.ok) {
+      say("✓ " + j.messages.join("\n✓ "), "ok");
+      if (j.data) { state = { wake_lead_min: j.data.wake_lead_min, alarms: j.data.alarms }; unsaved = false;
+        $("dirtyBanner").classList.toggle("show", !!j.data.dirty); render(); }
+    } else { say(j.errors.join("\n"), "err"); if (j.data) { state = { wake_lead_min: j.data.wake_lead_min, alarms: j.data.alarms }; unsaved = false; render(); } }
+  } catch (e) { say("설정 서버에 연결할 수 없습니다. jazz_settings.command 를 실행했는지 확인하세요. (" + e.message + ")", "err"); }
   btns.forEach(b => b.disabled = false); setTimeout(loadStatus, 500);
 }
 
 $("add").onclick = () => {
   state.alarms.push({ id: "", name: "새 알람", enabled: true, start: "22:00", end: "", days: "MTWRFSU", query: "jazz", volume: "", wake: false });
-  render(); say("추가됨 — 설정 후 “저장하고 적용”을 누르세요.");
+  touch(); render(); say("추가됨 — 설정 후 “저장하고 적용”을 누르세요.");
 };
-$("lead").oninput = e => { state.wake_lead_min = Number(e.target.value); document.querySelectorAll(".alarm .summary").forEach((s, i) => s.innerHTML = summary(state.alarms[i])); };
+$("lead").oninput = e => { state.wake_lead_min = Number(e.target.value); touch(); document.querySelectorAll(".alarm .summary").forEach((s, i) => s.innerHTML = summary(state.alarms[i])); };
 $("apply").onclick = () => post("/api/apply", "적용 중 (암호 창이 뜨면 입력하세요)");
 $("save").onclick = () => post("/api/save", "저장 중");
 $("refresh").onclick = loadStatus;
