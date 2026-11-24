@@ -1,0 +1,7 @@
+#!/bin/bash
+# 가짜 date: 시각(+%H:%M)과 요일(+%u)만 고정, 나머지는 진짜 date
+case "$1" in
+  +%H:%M) echo "$FAKE_NOW" ;;
+  +%u) echo "${FAKE_DOW:-1}" ;;
+  *) exec "$REAL_DATE" "$@" ;;
+esac

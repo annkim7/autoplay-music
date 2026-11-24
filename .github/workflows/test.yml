@@ -1,0 +1,19 @@
+name: test
+on: [push, pull_request]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos: /bin/bash 3.2 — 한글 URL 인코딩 버그(#7)는 여기서만 재현됨
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: /bin/bash --version | head -1
+      - name: jazz.sh 시나리오 테스트
+        run: /bin/bash tests/test_jazz.sh
+      - name: 설정 서버 테스트
+        run: python3 -m unittest -v tests/test_settings.py
+      - name: 문법 검사
+        run: /bin/bash -n jazz.sh && python3 -m py_compile jazz_settings.py

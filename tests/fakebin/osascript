@@ -1,0 +1,17 @@
+#!/bin/bash
+# 가짜 osascript: Brave AppleScript 호출을 흉내 냄. 호출 기록은 $FAKE_DIR/calls
+a="$*"; echo "$a" | tr '\n' ' ' | cut -c1-200 >> "$FAKE_DIR/calls"; echo >> "$FAKE_DIR/calls"
+case "$a" in
+  *"make new tab"*) echo "OPENURL ${@: -1}" >> "$FAKE_DIR/calls"; echo "${FAKE_TAB_ID:-389323006}" ;;
+  *"close t"*) echo "탭 닫음 (id 일치)" ;;
+  *"execute javascript"*)
+    [ -e "$FAKE_DIR/notab" ] && { echo "__NO_TAB__"; exit 0; }
+    code="${@: -1}"
+    case "$code" in
+      *results*) echo clicked ;;
+      location.href) echo "https://www.youtube.com/watch?v=ARSq6GFSLGY&list=RDARSq6GFSLGY" ;;
+      *muted=true*) echo "started muted" ;;
+      *) echo "paused=false muted=false" ;;
+    esac ;;
+esac
+exit 0
