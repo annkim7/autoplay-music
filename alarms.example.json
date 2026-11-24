@@ -1,0 +1,27 @@
+{
+  "wake_lead_min": 2,
+  "alarms": [
+    {
+      "id": "morning",
+      "name": "아침 재즈",
+      "enabled": true,
+      "start": "08:00",
+      "end": "",
+      "days": "MTWRFSU",
+      "query": "jazz playlist",
+      "volume": "",
+      "wake": true
+    },
+    {
+      "id": "sleep",
+      "name": "수면 재즈",
+      "enabled": true,
+      "start": "22:00",
+      "end": "00:00",
+      "days": "MTWRFSU",
+      "query": "sleep jazz",
+      "volume": "",
+      "wake": false
+    }
+  ]
+}

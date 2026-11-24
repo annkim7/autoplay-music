@@ -1,16 +1,39 @@
 #!/bin/bash
+# 사용법: jazz.sh [start|stop] [알람ID] [--force]
+#   인자 없이 실행하면 "start morning" (기존 아침 알람과 호환)
 # 모든 출력과 오류를 ~/scripts/jazz.log 에 남김
 exec >> "$HOME/scripts/jazz.log" 2>&1
 
-echo "===== $(date '+%Y-%m-%d %H:%M:%S') 실행 시작 ====="
+DIR="$(cd "$(dirname "$0")" && pwd)"
+ACTION="${1:-start}"
+ID="${2:-morning}"
+FORCE="$3"
 
-# 설정 불러오기 (jazz_settings.html 화면에서 편집 → jazz.conf)
-ENABLED=1; SEARCH_QUERY="jazz playlist"; VOLUME=""
-CONF="$(dirname "$0")/jazz.conf"
-[ -f "$CONF" ] && . "$CONF"
-if [ "$ENABLED" != "1" ]; then
-  echo "알람이 꺼져 있어 종료"; echo "===== 실행 종료 ====="; exit 0
+echo "===== $(date '+%Y-%m-%d %H:%M:%S') $ACTION [$ID] 실행 시작 ====="
+
+VAULT="$HOME/Documents/Obsidian/rules"
+VLOG="$VAULT/로그/재즈 자동재생 로그.md"
+
+# 알람 설정 불러오기 (jazz_settings.html 화면에서 편집 → alarms/<ID>.conf)
+NAME="$ID"; ENABLED=1; START=""; END=""; QUERY="jazz playlist"; VOLUME=""
+CONF="$DIR/alarms/$ID.conf"
+if [ -f "$CONF" ]; then
+  . "$CONF"
+elif [ "$ID" != "morning" ]; then
+  echo "설정 파일 없음: $CONF"; echo "===== 실행 종료 ====="; exit 1
 fi
+
+vlog() {
+  echo "$1"
+  echo "- $(date '+%Y-%m-%d %H:%M:%S') [$NAME] $1" >> "$VLOG" 2>/dev/null || echo "볼트 기록 실패"
+}
+
+# Brave 활성 탭에서 JavaScript 실행 (코드는 argv로 전달해 따옴표 문제를 피함)
+js() {
+  osascript -e 'on run argv' \
+            -e 'tell application "Brave Browser" to tell active tab of front window to return execute javascript (item 1 of argv)' \
+            -e 'end run' "$1" 2>&1
+}
 
 # 검색어를 URL 형식으로 변환 (한글 포함)
 urlencode() {
@@ -26,29 +49,68 @@ urlencode() {
   echo "$out"
 }
 
-VAULT="$HOME/Documents/Obsidian/rules"
-VLOG="$VAULT/로그/재즈 자동재생 로그.md"
-vlog() {
-  echo "$1"
-  echo "- $(date '+%Y-%m-%d %H:%M:%S') $1" >> "$VLOG" 2>/dev/null || echo "볼트 기록 실패"
-}
+# HH:MM → 자정 이후 분
+mins() { local h="${1%%:*}" m="${1##*:}"; echo $((10#$h * 60 + 10#$m)); }
 
-# Brave 활성 탭에서 JavaScript 실행 (코드는 argv로 전달해 따옴표 문제를 피함)
-js() {
-  osascript -e 'on run argv' \
-            -e 'tell application "Brave Browser" to tell active tab of front window to return execute javascript (item 1 of argv)' \
-            -e 'end run' "$1" 2>&1
-}
+STATE="$DIR/state"; mkdir -p "$STATE"
+TABFILE="$STATE/$ID.tab"
 
-# 1. 검색 결과 열기
+# ---------- 종료 ----------
+if [ "$ACTION" = "stop" ]; then
+  TAB=$(cat "$TABFILE" 2>/dev/null)
+  if [ -z "$TAB" ]; then
+    vlog "종료: 이 알람이 연 탭 기록이 없음"
+  else
+    R=$(osascript -e 'on run argv' \
+      -e 'set tid to (item 1 of argv) as integer' \
+      -e 'if application "Brave Browser" is not running then return "Brave 꺼져 있음"' \
+      -e 'tell application "Brave Browser"' \
+      -e 'repeat with w in windows' \
+      -e 'repeat with t in tabs of w' \
+      -e 'if id of t is tid then' \
+      -e 'close t' \
+      -e 'return "탭 닫음"' \
+      -e 'end if' \
+      -e 'end repeat' \
+      -e 'end repeat' \
+      -e 'end tell' \
+      -e 'return "탭을 찾지 못함 (이미 닫힘)"' \
+      -e 'end run' "$TAB" 2>&1)
+    rm -f "$TABFILE"
+    vlog "종료: $R"
+  fi
+  echo "===== 실행 종료 ====="; exit 0
+fi
+
+# ---------- 시작 ----------
+if [ "$FORCE" != "--force" ]; then
+  if [ "$ENABLED" != "1" ]; then
+    vlog "알람이 꺼져 있어 건너뜀"; echo "===== 실행 종료 ====="; exit 0
+  fi
+  # 잠자기 등으로 늦게 실행된 경우: 종료 시간이 지났거나(종료 없음이면 30분 초과) 늦으면 건너뜀
+  if [ -n "$START" ]; then
+    NOW=$(mins "$(date +%H:%M)"); S=$(mins "$START")
+    LATE=$(( (NOW - S + 1440) % 1440 ))
+    if [ -n "$END" ]; then
+      WIN=$(( ($(mins "$END") - S + 1440) % 1440 )); [ "$WIN" -eq 0 ] && WIN=1440
+    else
+      WIN=30
+    fi
+    if [ "$LATE" -ge "$WIN" ]; then
+      vlog "예정 시각($START)보다 ${LATE}분 늦어 건너뜀"; echo "===== 실행 종료 ====="; exit 0
+    fi
+  fi
+fi
+
 # 볼륨 설정 (설정값이 있을 때만)
 if [ -n "$VOLUME" ]; then
   osascript -e "set volume output volume $VOLUME without output muted"
   vlog "볼륨 $VOLUME 으로 설정"
 fi
 
-open -a "Brave Browser" "https://www.youtube.com/results?search_query=$(urlencode "$SEARCH_QUERY")"
-vlog "검색 결과 페이지 열기 ($SEARCH_QUERY)"
+# 1. 검색 결과 열기
+open -a "Brave Browser" "https://www.youtube.com/results?search_query=$(urlencode "$QUERY")"
+vlog "검색 결과 페이지 열기 ($QUERY)"
 
 # 2. 검색 결과에 실제 영상 링크가 뜰 때까지 기다린 뒤 첫 영상 클릭 (최대 40초)
 CLICK=""
@@ -59,6 +121,10 @@ for i in $(seq 1 20); do
 done
 [ -n "$CLICK" ] || CLICK="not found"
 vlog "첫 영상 클릭: $CLICK"
+
+# 종료 시간에 닫을 수 있도록 이 탭의 id를 기록
+TAB=$(osascript -e 'tell application "Brave Browser" to return id of active tab of front window' 2>/dev/null)
+[ -n "$TAB" ] && echo "$TAB" > "$TABFILE"
 
 # 3. 영상 페이지(/watch)로 이동했는지 확인 (최대 30초)
 LOC=""
@@ -75,8 +141,8 @@ if [[ "$LOC" == *"/watch"* ]]; then
   sleep 3
   PLAY=$(js "var v=document.querySelector('video'); if(v){v.muted=true; v.play().catch(()=>{}); 'started muted'} else {'no video'}")
   sleep 3
-  STATE=$(js "var v=document.querySelector('video'); if(v){v.muted=false; v.play().catch(()=>{}); 'paused=' + v.paused + ' muted=' + v.muted + ' time=' + v.currentTime} else {'no video'}")
-  vlog "재생 시도: $PLAY / 상태: $STATE"
+  STATE_MSG=$(js "var v=document.querySelector('video'); if(v){v.muted=false; v.play().catch(()=>{}); 'paused=' + v.paused + ' muted=' + v.muted + ' time=' + v.currentTime} else {'no video'}")
+  vlog "재생 시도: $PLAY / 상태: $STATE_MSG"
 else
   vlog "영상 페이지가 아니라서 재생 안 함"
 fi

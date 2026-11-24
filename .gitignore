@@ -1,3 +1,7 @@
 jazz.conf
 jazz.log*
 __pycache__/
+# 사용자 설정·실행 상태
+alarms.json
+alarms/
+state/
