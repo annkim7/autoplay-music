@@ -115,7 +115,8 @@ class TestPmset(Base):
         c, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(start="08:00", end="", wake=True)]})
         self.sched = "Repeating power events:\n  wakepoweron at 7:55AM every day\n"
         j.apply_pmset(c); j.apply_pmset(c)
-        self.assertEqual(self.admin_cmds, ["/usr/bin/pmset repeat wakeorpoweron MTWRFSU 07:55:00"])
+        self.assertEqual(self.admin_cmds, [])          # 실제 값이 이미 같으면 암호 창 없음
+        self.assertEqual(j.PMSET_STATE.read_text().strip(), "MTWRFSU 07:55:00")
 
     def test_cancel_existing_when_no_wake(self):
         c, _ = j.validate({"alarms": [self.alarm()]})
@@ -177,6 +178,7 @@ class TestApply(Base):
         self.sched = "Repeating power events:\n  wakepoweron at 7:55AM every day\n"
         def cancel(cmd): raise RuntimeError("pmset 적용 취소/실패: User canceled")
         j.run_admin = cancel
+        j.atomic_write(j.DATA, json.dumps(self.new))  # 서버 route 가 먼저 저장하는 초안
         msgs, warn = j.apply_all(self.new)
         self.assertIn("깨우기", warn)
         self.assertIn("START=09:00", (j.CONF_DIR / "morning.conf").read_text())

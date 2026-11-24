@@ -187,26 +187,43 @@ def apply_launchd(data):
     dom, msgs = f"gui/{os.getuid()}", []
     AGENTS.mkdir(parents=True, exist_ok=True)
     want = desired_agents(data)
-    for label, (args, cal) in want.items():
-        p = AGENTS / f"{label}.plist"
-        new = plistlib.dumps({"Label": label, "ProgramArguments": args, "StartCalendarInterval": cal})
-        if p.exists() and p.read_bytes() == new and launchctl("print", f"{dom}/{label}").returncode == 0:
-            continue
-        atomic_write(p, new)
-        launchctl("bootout", f"{dom}/{label}")
-        bootstrap(dom, p)
-        msgs.append(f"예약 등록: {label}")
+    changed = []   # (label, 경로, 이전 내용 또는 None, 이전에 로드돼 있었는지) — 실패 시 되돌리기용
+    try:
+        for label, (args, cal) in want.items():
+            p = AGENTS / f"{label}.plist"
+            new = plistlib.dumps({"Label": label, "ProgramArguments": args, "StartCalendarInterval": cal})
+            loaded = launchctl("print", f"{dom}/{label}").returncode == 0
+            old = p.read_bytes() if p.exists() else None
+            if old == new and loaded: continue
+            changed.append((label, p, old, loaded))
+            atomic_write(p, new)
+            launchctl("bootout", f"{dom}/{label}")
+            bootstrap(dom, p)
+            msgs.append(f"예약 등록: {label}")
+    except Exception:
+        for label, p, old, loaded in reversed(changed):     # 이번에 바꾼 예약만 원래대로
+            launchctl("bootout", f"{dom}/{label}")
+            if old is None:
+                p.unlink(missing_ok=True)
+            else:
+                atomic_write(p, old)
+                if loaded: launchctl("bootstrap", dom, str(p))
+        raise
     # 여기까지 성공해야 옛 예약을 지움
+    # (새 예약은 이미 동작 중이므로 정리 실패는 되돌리지 않고 경고만. 같은 알람이 겹쳐 실행돼도 jazz.sh 잠금이 막음)
     for p, pl in scan_agents():
         label = str(pl.get("Label", ""))
-        if label.startswith(PREFIX):
-            if label not in want:
-                launchctl("bootout", f"{dom}/{label}"); p.unlink(); msgs.append(f"예약 삭제: {label}")
-        elif runs_our_script(pl):
-            backup = BASE / f"launchagent_backup_{p.name}"
-            if not backup.exists(): backup.write_bytes(p.read_bytes())
-            launchctl("bootout", f"{dom}/{label}") if label else launchctl("bootout", dom, str(p))
-            p.unlink(); msgs.append(f"기존 예약 {p.name} → {backup.name} 로 백업 후 제거")
+        try:
+            if label.startswith(PREFIX):
+                if label not in want:
+                    launchctl("bootout", f"{dom}/{label}"); p.unlink(); msgs.append(f"예약 삭제: {label}")
+            elif runs_our_script(pl):
+                backup = BASE / f"launchagent_backup_{p.name}"
+                if not backup.exists(): backup.write_bytes(p.read_bytes())
+                launchctl("bootout", f"{dom}/{label}") if label else launchctl("bootout", dom, str(p))
+                p.unlink(); msgs.append(f"기존 예약 {p.name} → {backup.name} 로 백업 후 제거")
+        except Exception as e:
+            msgs.append(f"⚠ {p.name} 정리 실패 (직접 확인 필요): {e}")
     msgs.append(f"launchd 예약 {len(want)}개 사용 중")
     return msgs
 
@@ -215,9 +232,32 @@ def pmset_sched():
     try: return subprocess.run(["pmset", "-g", "sched"], capture_output=True, text=True, timeout=5).stdout
     except Exception: return ""
 
-def has_repeat_wake(sched):
-    m = re.search(r"Repeating power events:(.*?)(?:\n\S|\Z)", sched, re.S)
-    return bool(m and re.search(r"wake", m.group(1)))
+DAY_NAMES = {"monday": "M", "tuesday": "T", "wednesday": "W", "thursday": "R",
+             "friday": "F", "saturday": "S", "sunday": "U"}
+
+def parse_repeat_wake(sched):
+    """pmset -g sched 의 반복 깨우기 → (요일, "HH:MM:00") / None(없음) / "unknown"(해석 불가 → 다시 적용)
+    예: "wakepoweron at 7:55AM every day", "wake at 9:58PM weekdays only", "… Monday Wednesday Friday" """
+    m = re.search(r"Repeating power events:\n(.*?)(?:\n\S|\Z)", sched, re.S)
+    if not m: return None
+    for raw in m.group(1).splitlines():
+        line = raw.strip().lower()
+        w = re.match(r"(wakepoweron|wake)\s+at\s+(\d{1,2}):(\d\d)\s*(am|pm)\s*(.*)$", line)
+        if not w:
+            if "wake" in line: return "unknown"
+            continue
+        hour = int(w.group(2)) % 12 + (12 if w.group(4) == "pm" else 0)
+        rest = w.group(5).strip()
+        if rest.startswith("every day") or rest == "daily": days = DAYS
+        elif rest.startswith("weekdays"): days = "MTWRF"
+        elif rest.startswith("weekends"): days = "SU"
+        else:
+            words = re.findall(r"[a-z]+", rest)
+            found = {v for k, v in DAY_NAMES.items() if k in words or k[:3] in words}
+            if not found or len(found) != len(words): return "unknown"
+            days = "".join(c for c in DAYS if c in found)
+        return days, f"{hour:02d}:{w.group(3)}:00"
+    return None
 
 def run_admin(cmd):
     """macOS 관리자 암호 창을 띄워 명령 실행 (암호는 사용자가 직접 입력). cmd 는 검증된 고정 형식만."""
@@ -228,21 +268,64 @@ def run_admin(cmd):
     if r.returncode != 0:
         raise RuntimeError("pmset 적용 취소/실패: " + (r.stderr.strip() or r.stdout.strip()))
 
-def apply_pmset(data):
+def pmset_want(data):
     spec = wake_spec(data)
-    want = f"{spec[0]} {spec[1]}" if spec else "cancel"
-    prev = PMSET_STATE.read_text().strip() if PMSET_STATE.exists() else ""
-    actual_wake = has_repeat_wake(pmset_sched())
+    return spec, (f"{spec[0]} {spec[1]}" if spec else "cancel")
+
+def apply_pmset(data):
+    """실제 pmset -g sched 값과 비교해 다를 때만 적용 (사용자가 직접 바꾼 경우도 되돌림)"""
+    spec, want = pmset_want(data)
+    actual = parse_repeat_wake(pmset_sched())
     if spec:
-        if want == prev and actual_wake: return ["pmset 변경 없음 (암호 입력 생략)"]
+        if actual == spec:
+            atomic_write(PMSET_STATE, want + "\n"); return ["pmset 변경 없음 (암호 입력 생략)"]
         run_admin(f"/usr/bin/pmset repeat wakeorpoweron {spec[0]} {spec[1]}")
         msg = f"pmset 깨우기: {want}"
     else:
-        if not actual_wake: atomic_write(PMSET_STATE, "cancel\n"); return ["pmset 깨우기 없음"]
+        if actual is None: atomic_write(PMSET_STATE, "cancel\n"); return ["pmset 깨우기 없음"]
         run_admin("/usr/bin/pmset repeat cancel")
         msg = "pmset 반복 깨우기 해제 (기존 반복 예약 포함)"
     atomic_write(PMSET_STATE, want + "\n")
     return [msg]
+
+# ---------- 적용 (부분 적용 방지, #17) ----------
+class ApplyError(Exception):
+    def __init__(self, msgs): super().__init__("; ".join(msgs)); self.msgs = msgs
+
+def snapshot_confs():
+    return {p.name: p.read_bytes() for p in CONF_DIR.glob("*.conf") if p.name != f"{TEST_ID}.conf"} if CONF_DIR.exists() else {}
+
+def restore_confs(snap):
+    for p in (CONF_DIR.glob("*.conf") if CONF_DIR.exists() else []):
+        if p.name != f"{TEST_ID}.conf" and p.name not in snap: p.unlink()
+    for name, b in snap.items(): atomic_write(CONF_DIR / name, b)
+
+def apply_all(data):
+    """1) conf + launchd 를 한 묶음으로: 실패하면 둘 다 이전 상태로 되돌리고 ApplyError
+       2) 성공하면 applied.json 기록
+       3) pmset 은 따로: 실패(암호 취소 등)해도 예약은 적용된 상태로 두고 경고만 반환
+       반환: (메시지 목록, pmset 경고 또는 None)"""
+    msgs, snap = [], snapshot_confs()
+    try:
+        write_confs(data); msgs.append("알람 설정 파일 생성")
+        msgs += apply_launchd(data)
+    except Exception as e:
+        restore_confs(snap)
+        raise ApplyError(msgs + [str(e), "예약과 알람 설정 파일을 적용 전 상태로 되돌렸습니다."])
+    atomic_write(APPLIED, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    try:
+        msgs += apply_pmset(data)
+    except Exception as e:
+        return msgs, f"예약은 적용됐지만 Mac 깨우기(pmset)는 적용되지 않았습니다 — {e}"
+    return msgs, None
+
+def pmset_pending(applied):
+    """적용된 설정이 원하는 깨우기 값과 마지막으로 pmset 에 적용한 값이 다른지"""
+    if not applied: return False
+    try: _, want = pmset_want(applied)
+    except Exception: return False
+    prev = PMSET_STATE.read_text().strip() if PMSET_STATE.exists() else ""
+    return want != prev and not (want == "cancel" and prev == "")
 
 # ---------- 상태 ----------
 def status():
@@ -258,7 +341,8 @@ def status():
 def config_payload():
     data, warn = read_data()
     applied = read_applied()
-    return {**data, "warning": warn, "dirty": applied is None or applied != validate(data)[0]}
+    return {**data, "warning": warn, "dirty": applied is None or applied != validate(data)[0],
+            "pmset_pending": pmset_pending(applied)}
 
 # ---------- HTTP ----------
 class H(http.server.BaseHTTPRequestHandler):
@@ -304,16 +388,18 @@ class H(http.server.BaseHTTPRequestHandler):
             msgs = ["설정 저장 (초안)"]
             if self.path == "/api/apply":
                 try:
-                    write_confs(clean); msgs.append("알람 설정 파일 생성")
-                    msgs += apply_launchd(clean)
-                    msgs += apply_pmset(clean)
-                except Exception as e:
-                    return self.js({"ok": False, "errors": msgs + [str(e)], "data": clean}, 500)
-                atomic_write(APPLIED, json.dumps(clean, ensure_ascii=False, indent=2) + "\n")
-                msgs[0] = "설정 저장"
+                    more, pm_warn = apply_all(clean)
+                except ApplyError as e:
+                    return self.js({"ok": False, "errors": msgs + e.msgs,
+                                    "data": {**clean, "dirty": True, "pmset_pending": pmset_pending(read_applied())}}, 500)
+                msgs[0] = "설정 저장"; msgs += more
+                if pm_warn:
+                    return self.js({"ok": False, "partial": True, "errors": msgs + [pm_warn],
+                                    "data": {**clean, "dirty": False, "pmset_pending": True}})
             else:
                 msgs.append("아직 예약에는 반영되지 않았습니다 — “저장하고 적용”을 누르세요.")
-            return self.js({"ok": True, "messages": msgs, "data": {**clean, "dirty": self.path == "/api/save"}})
+            return self.js({"ok": True, "messages": msgs, "data": {**clean, "dirty": self.path == "/api/save",
+                                                                   "pmset_pending": pmset_pending(read_applied())}})
         if self.path == "/api/test":
             errs = []
             a = validate_alarm(data.get("alarm"), 1, set(), errs)
