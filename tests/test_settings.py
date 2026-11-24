@@ -146,18 +146,23 @@ class TestLaunchd(Base):
         self.assertTrue((j.AGENTS / f"{j.PREFIX}sleep.stop.plist").exists())
 
 
+def apply_fixture(t):
+    """TestApply 계열 공통 준비: 기존 com.user.jazz 예약 + 08:00 로 적용된 상태"""
+    j.AGENTS.mkdir()
+    t.legacy = j.AGENTS / "com.user.jazz.plist"
+    t.legacy.write_bytes(plistlib.dumps({"Label": "com.user.jazz", "ProgramArguments": ["/bin/bash", str(j.SCRIPT)]}))
+    t.old, _ = j.validate({"wake_lead_min": 5, "alarms": [t.alarm(id="morning", start="08:00", end="", wake=True)]})
+    j.write_confs(t.old)
+    j.atomic_write(j.APPLIED, json.dumps(t.old))
+    j.atomic_write(j.PMSET_STATE, "MTWRFSU 07:55:00\n")
+    t.new, _ = j.validate({"wake_lead_min": 5, "alarms": [t.alarm(id="morning", start="09:00", end="", wake=True)]})
+
+
 class TestApply(Base):
     """#17: 적용 도중 실패하면 부분 적용 상태로 남지 않아야 함"""
     def setUp(self):
         super().setUp()
-        j.AGENTS.mkdir()
-        self.legacy = j.AGENTS / "com.user.jazz.plist"
-        self.legacy.write_bytes(plistlib.dumps({"Label": "com.user.jazz", "ProgramArguments": ["/bin/bash", str(j.SCRIPT)]}))
-        self.old, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(id="morning", start="08:00", end="", wake=True)]})
-        j.write_confs(self.old)
-        j.atomic_write(j.APPLIED, json.dumps(self.old))
-        j.atomic_write(j.PMSET_STATE, "MTWRFSU 07:55:00\n")
-        self.new, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(id="morning", start="09:00", end="", wake=True)]})
+        apply_fixture(self)
 
     def test_launchd_failure_rolls_back(self):
         def fake(*a):
@@ -186,6 +191,45 @@ class TestApply(Base):
         self.assertEqual(j.PMSET_STATE.read_text().strip(), "MTWRFSU 07:55:00")         # pmset 은 이전 값
         p = j.config_payload()
         self.assertTrue(p["pmset_pending"]); self.assertFalse(p["dirty"])
+
+
+class TestRollbackFailure(Base):
+    """#19: 롤백 재등록까지 실패하면 '복구됨'이 아니라 '복구 실패'를 분명히 알려야 함"""
+    def setUp(self):
+        super().setUp()
+        apply_fixture(self)
+        self.label = f"{j.PREFIX}morning.start"
+        self.old_plist = plistlib.dumps({"Label": self.label, "ProgramArguments": ["/bin/bash", str(j.SCRIPT), "start", "morning"],
+                                         "StartCalendarInterval": {"Hour": 8, "Minute": 0}})
+        (j.AGENTS / f"{self.label}.plist").write_bytes(self.old_plist)    # 이전에 적용·로드돼 있던 예약
+        self.boot = []
+        def fake(*a):
+            self.launchctl_calls.append(a)
+            if a[0] == "bootstrap":
+                self.boot.append(a)
+                return type("R", (), {"returncode": 1, "stderr": "Bootstrap failed: 5: Input/output error"})()
+            return type("R", (), {"returncode": 0, "stderr": ""})()      # print: 로드돼 있음
+        j.launchctl = fake
+
+    def test_rollback_bootstrap_failure_is_reported(self):
+        with unittest.mock.patch("jazz_settings.time.sleep"):
+            with self.assertRaises(j.ApplyError) as cm:
+                j.apply_all(self.new)
+        text = "\n".join(cm.exception.msgs)
+        self.assertIn("예약 복구 실패", text)
+        self.assertIn("morning.start", text)
+        self.assertNotIn("적용 전 상태로 되돌렸습니다", text)
+        self.assertGreaterEqual(len(self.boot), 6)                              # 적용 3회 + 롤백도 재시도 3회
+        self.assertEqual((j.AGENTS / f"{self.label}.plist").read_bytes(), self.old_plist)   # plist 는 이전 내용
+        self.assertIn(self.label, j.config_payload()["launchd_broken"])        # 화면 배너용
+
+    def test_broken_cleared_after_successful_apply(self):
+        with unittest.mock.patch("jazz_settings.time.sleep"):
+            with self.assertRaises(j.ApplyError):
+                j.apply_all(self.new)
+        j.launchctl = lambda *a: type("R", (), {"returncode": 0, "stderr": ""})()
+        j.apply_all(self.new)
+        self.assertEqual(j.config_payload()["launchd_broken"], [])
 
 
 class TestFiles(Base):
