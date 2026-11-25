@@ -89,6 +89,7 @@ class TestPmset(Base):
         self.assertEqual(P("Repeating power events:\n  wakepoweron at 7:55AM every day\n"), ("MTWRFSU", "07:55:00"))
         self.assertEqual(P("Repeating power events:\n  wakepoweron at 9:58PM weekdays only\n"), ("MTWRF", "21:58:00"))
         self.assertEqual(P("Repeating power events:\n  wake at 12:05AM weekends only\n"), ("SU", "00:05:00"))
+        # 요일 이름 형식은 실제 Mac 에서 본 적 없음(실제는 "Some days") — 혹시 나오면 해석만 해 둠
         self.assertEqual(P("Repeating power events:\n  wakepoweron at 12:30PM Monday Wednesday Friday\n"), ("MWF", "12:30:00"))
         self.assertIsNone(P("Scheduled power events:\n [0]  wake at 11/25/2026 09:00:00"))
         self.assertIsNone(P("Repeating power events:\n  sleep at 11:00PM every day"))
@@ -100,6 +101,40 @@ class TestPmset(Base):
                " [0]  wake at 11/22/2026 08:56:12 by 'com.apple.alarm.user-invisible-com.apple.osanalytics.hardhighengagementtimer'\n"
                " [1]  wake at 11/22/2026 11:37:58 by 'com.apple.alarm.user-invisible-com.apple.calaccessd.travelEngine.periodicRefreshTimer'\n")
         self.assertEqual(j.parse_repeat_wake(out), ("MTWRFSU", "07:55:00"))   # 1회성 시스템 깨우기는 무시
+
+    SOME_DAYS = ("Repeating power events:\n  wakepoweron at 7:55AM Some days\n"
+                 "Scheduled power events:\n [0]  wake at 11/22/2026 08:56:12 by 'com.apple.alarm.user-invisible-x'\n")
+
+    def test_parse_some_days(self):                # 실제 Mac: MWF 로 걸면 요일 없이 "Some days" (2026-11-25)
+        self.assertEqual(j.parse_repeat_wake(self.SOME_DAYS), ("?", "07:55:00"))
+
+    def _mwf(self):
+        c, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(start="08:00", end="", days="MWF", wake=True)]})
+        j.PMSET_STATE.parent.mkdir(parents=True, exist_ok=True)
+        return c
+
+    def test_some_days_trusts_last_applied(self):  # 시각이 같고 마지막 적용 값도 같으면 암호 창 없음
+        c = self._mwf(); j.PMSET_STATE.write_text("MWF 07:55:00\n"); self.sched = self.SOME_DAYS
+        j.apply_pmset(c)
+        self.assertEqual(self.admin_cmds, [])
+
+    def test_some_days_reapply_when_last_applied_differs(self):
+        c = self._mwf(); j.PMSET_STATE.write_text("MTWRFSU 07:55:00\n"); self.sched = self.SOME_DAYS
+        j.apply_pmset(c)
+        self.assertEqual(self.admin_cmds, ["/usr/bin/pmset repeat wakeorpoweron MWF 07:55:00"])
+
+    def test_some_days_reapply_when_time_differs(self):
+        c = self._mwf(); j.PMSET_STATE.write_text("MWF 07:55:00\n")
+        self.sched = self.SOME_DAYS.replace("7:55AM", "6:00AM")
+        j.apply_pmset(c)
+        self.assertEqual(len(self.admin_cmds), 1)
+
+    def test_some_days_when_everyday_wanted(self):  # 매일을 원하는데 "Some days" → 누군가 바꾼 것 → 재적용
+        c, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(start="08:00", end="", wake=True)]})
+        j.PMSET_STATE.parent.mkdir(parents=True, exist_ok=True); j.PMSET_STATE.write_text("MTWRFSU 07:55:00\n")
+        self.sched = self.SOME_DAYS
+        j.apply_pmset(c)
+        self.assertEqual(self.admin_cmds, ["/usr/bin/pmset repeat wakeorpoweron MTWRFSU 07:55:00"])
 
     def test_reapply_when_user_changed_time(self):      # #12: 존재 여부만 보면 건너뛰던 경우
         c, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(start="08:00", end="", wake=True)]})
