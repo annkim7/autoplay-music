@@ -10,7 +10,11 @@ case "$a" in
     case "$code" in
       *results*) echo clicked ;;
       location.href) echo "https://www.youtube.com/watch?v=ARSq6GFSLGY&list=RDARSq6GFSLGY" ;;
-      *muted=true*) echo "started muted" ;;
+      *muted=true*)
+        # FAKE_NOVIDEO=N: 처음 N번은 <video> 가 아직 없는 것처럼 (#21)
+        n=$(cat "$FAKE_DIR/novideo" 2>/dev/null || echo 0)
+        if [ "$n" -lt "${FAKE_NOVIDEO:-0}" ]; then echo $((n+1)) > "$FAKE_DIR/novideo"; echo "no video"
+        else echo "started muted"; fi ;;
       *) echo "paused=false muted=false" ;;
     esac ;;
 esac

@@ -105,5 +105,31 @@ ok "첫 start 가 중단 요청을 받음" 'log | grep -q "종료 요청을 받�
 ok "중단 후 재생 시도 없음" '! log | grep -q "재생 시도"'
 teardown
 
+echo "12. <video> 가 늦게 생겨도 기다렸다가 음소거 재생 (#21)"
+setup
+FAKE_NOVIDEO=3 run 22:00 1 start sleep
+ok "재시도 후 started muted" 'log | grep -q "재생 시도: started muted"'
+ok "no video 로 건너뛰지 않음" '! log | grep -q "재생 시도: no video"'
+ok "음소거 재생을 4번 시도" '[ "$(grep -c "muted=true" $T/calls)" -ge 4 ]'
+teardown
+
+echo "13. 끝까지 <video> 가 없으면 대기 시간 초과로 기록"
+setup
+FAKE_NOVIDEO=100 run 22:00 1 start sleep
+ok "대기 시간 초과" 'log | grep -q "no video (대기 시간 초과)"'
+ok "소리 켜기 단계는 실행 안 함" '! grep -q "muted=false" $T/calls'
+teardown
+
+echo "14. <video> 를 기다리는 중 stop 이 오면 중단 (#8 회귀)"
+setup
+FAKE_NOVIDEO=100 FAKE_SLEEP=0.3 run 22:00 1 start sleep & SA=$!
+"$REAL_SLEEP" 2.5
+run 22:01 1 stop sleep
+wait $SA
+ok "대기 중 중단" 'log | grep -q "종료 요청을 받아 시작을 중단"'
+ok "재생 시도 기록 없음" '! log | grep -q "재생 시도"'
+ok "탭 닫음" 'log | grep -q "종료: 탭 닫음"'
+teardown
+
 echo; echo "결과: $PASS 통과, $FAIL 실패"
 [ "$FAIL" = 0 ]
