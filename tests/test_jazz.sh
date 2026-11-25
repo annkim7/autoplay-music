@@ -110,13 +110,13 @@ setup
 FAKE_NOVIDEO=3 run 22:00 1 start sleep
 ok "재시도 후 started muted" 'log | grep -q "재생 시도: started muted"'
 ok "no video 로 건너뛰지 않음" '! log | grep -q "재생 시도: no video"'
-ok "음소거 재생을 4번 시도" '[ "$(grep -c "muted=true" $T/calls)" -ge 4 ]'
+ok "영상 대기 6초 후 재생 (없음 3번 → 4번째 성공)" 'log | grep -q "started muted (영상 대기 6초)" && [ "$(cat $T/novideo)" = 3 ]'
 teardown
 
 echo "13. 끝까지 <video> 가 없으면 대기 시간 초과로 기록"
 setup
 FAKE_NOVIDEO=100 run 22:00 1 start sleep
-ok "대기 시간 초과" 'log | grep -q "no video (대기 시간 초과)"'
+ok "대기 시간 초과 (10번 시도)" 'log | grep -q "no video (대기 시간 초과, 10번 시도)"'
 ok "소리 켜기 단계는 실행 안 함" '! grep -q "muted=false" $T/calls'
 teardown
 
