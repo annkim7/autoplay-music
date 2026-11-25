@@ -257,7 +257,9 @@ DAY_NAMES = {"monday": "M", "tuesday": "T", "wednesday": "W", "thursday": "R",
 
 def parse_repeat_wake(sched):
     """pmset -g sched 의 반복 깨우기 → (요일, "HH:MM:00") / None(없음) / "unknown"(해석 불가 → 다시 적용)
-    예: "wakepoweron at 7:55AM every day", "wake at 9:58PM weekdays only", "… Monday Wednesday Friday" """
+    실제 Mac 출력 (2026-11-25 확인): "wakepoweron at 7:55AM every day",
+      요일 지정(MWF)은 요일 없이 "wakepoweron at 7:55AM Some days" → 요일 "?" 로 반환.
+    "weekdays only"/"weekends only"/요일 이름은 확인 못 한 형식이라 해석만 해 둠"""
     m = re.search(r"Repeating power events:\n(.*?)(?:\n\S|\Z)", sched, re.S)
     if not m: return None
     for raw in m.group(1).splitlines():
@@ -271,6 +273,7 @@ def parse_repeat_wake(sched):
         if rest.startswith("every day") or rest == "daily": days = DAYS
         elif rest.startswith("weekdays"): days = "MTWRF"
         elif rest.startswith("weekends"): days = "SU"
+        elif rest.startswith("some days"): days = "?"          # 어떤 요일인지 출력에 없음
         else:
             words = re.findall(r"[a-z]+", rest)
             found = {v for k, v in DAY_NAMES.items() if k in words or k[:3] in words}
@@ -296,8 +299,13 @@ def apply_pmset(data):
     """실제 pmset -g sched 값과 비교해 다를 때만 적용 (사용자가 직접 바꾼 경우도 되돌림)"""
     spec, want = pmset_want(data)
     actual = parse_repeat_wake(pmset_sched())
+    prev = PMSET_STATE.read_text().strip() if PMSET_STATE.exists() else ""
     if spec:
-        if actual == spec:
+        # "Some days" 는 요일을 알려 주지 않음 → 시각이 같고, 앱이 마지막으로 적용한 값이 지금 원하는 값이면 같다고 봄
+        # (매일을 원하는데 "Some days" 면 누군가 바꾼 것이므로 재적용. 터미널에서 요일만 바꾼 경우는 알아챌 수 없음)
+        some_days_same = (isinstance(actual, tuple) and actual[0] == "?" and actual[1] == spec[1]
+                          and spec[0] != DAYS and prev == want)
+        if actual == spec or some_days_same:
             atomic_write(PMSET_STATE, want + "\n"); return ["pmset 변경 없음 (암호 입력 생략)"]
         run_admin(f"/usr/bin/pmset repeat wakeorpoweron {spec[0]} {spec[1]}")
         msg = f"pmset 깨우기: {want}"
