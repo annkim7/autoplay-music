@@ -114,11 +114,10 @@ bash tests/test_jazz.sh                       # 시나리오 32개 (가짜 osasc
 python3 -m unittest -v tests/test_settings.py  # 단위·통합 37개
 ```
 macOS 없이도 돌아가도록 `tests/fakebin/`에 가짜 명령을 두었습니다. 같은 테스트를 v2.1 코드에 돌리면 18개가 실패합니다. 테스트가 실제 버그를 잡는다는 확인입니다.
-실제 Brave, launchd, pmset 동작은 [#15 실기기 검증 체크리스트](https://github.com/annkim7/autoplay-music/issues/15)로 따로 관리합니다.
+실제 Brave, launchd, pmset 동작은 [#15 실기기 검증 체크리스트](https://github.com/annkim7/autoplay-music/issues/15)로 확인했습니다(9개 항목 완료, 2026-11-25). 검증 중 나온 수정 2건은 v3.2에 반영했습니다.
 
 ## 한계와 다음 할 일
 - pmset 반복 깨우기는 1개만 저장되므로 "Mac 깨우기"는 알람 하나만 가능합니다. → [#14](https://github.com/annkim7/autoplay-music/issues/14)
-- v3의 실기기 검증(검수 보고서 7장 절차)이 남아 있습니다. → [#15](https://github.com/annkim7/autoplay-music/issues/15)
 - 같은 Mac의 다른 사용자도 `127.0.0.1:8765`에 접근할 수 있습니다(재생과 예약 변경 수준).
 
 ## 이 레포를 정리한 방법
