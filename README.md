@@ -19,7 +19,7 @@
 | **기술** | Bash(macOS 3.2 호환), AppleScript, launchd, pmset, Python 표준 라이브러리 HTTP 서버, Vanilla JS |
 | **기간** | 2026-11-01 파일럿 → 11-24 v3 (실사용 23일분 로그 기반) |
 | **역할 분담** | 나: 요구사항·판단·실기기 테스트·리뷰 조율 / Claude: 구현·문서 / 검수 AI: 독립 리뷰 ([자세히](docs/ai-collaboration.md)) |
-| **테스트** | 시나리오 24개 + 단위·통합 37개, CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
+| **테스트** | 시나리오 32개 + 단위·통합 37개, CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
 
 ## 진행 과정
 
@@ -31,8 +31,9 @@
 | **v2.1** | 종료 테스트 실패 (실기기 테스트) | 탭 id 문자열 비교 | [#6](https://github.com/annkim7/autoplay-music/issues/6) |
 | **v3 외부 검수** | 레이스 컨디션, bash 3.2 한글 깨짐, 탭 가정 오류 등 | 잠금+중단 요청, 탭 고정, 저장/적용 분리 | [04-external-review](docs/04-v3-external-review.md) · [PR](https://github.com/annkim7/autoplay-music/pulls?q=is%3Apr) · [#7](https://github.com/annkim7/autoplay-music/issues/7)~[#13](https://github.com/annkim7/autoplay-music/issues/13) |
 | **v3.1 2차 검수** | 적용 도중 실패하면 부분 적용 상태로 남음, pmset 비교가 일부만 반영됨, 중단 요청 유실 | 적용 롤백, pmset 실제 값 해석, 잠금 뒤 정리 | [04-external-review](docs/04-v3-external-review.md) · [#17](https://github.com/annkim7/autoplay-music/issues/17) [#12](https://github.com/annkim7/autoplay-music/issues/12) [#19](https://github.com/annkim7/autoplay-music/issues/19) |
+| **v3.2 실기기 검증** | 요일 지정 pmset 출력이 `Some days`, 영상 요소가 늦게 생기면 음소거 시작을 건너뜀 | 실제 출력 기준 비교, 영상 대기 루프 | [#15](https://github.com/annkim7/autoplay-music/issues/15) · [#20](https://github.com/annkim7/autoplay-music/pull/20) [#22](https://github.com/annkim7/autoplay-music/pull/22) |
 
-버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` → `v3.1` (노트 원문: [release-notes/](release-notes/))
+버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` → `v3.1` → `v3.2` (노트 원문: [release-notes/](release-notes/))
 
 ## 기술적으로 흥미로웠던 문제
 
@@ -109,7 +110,7 @@ flowchart TB
 ## 테스트
 
 ```bash
-bash tests/test_jazz.sh                       # 시나리오 24개 (가짜 osascript/date/sleep)
+bash tests/test_jazz.sh                       # 시나리오 32개 (가짜 osascript/date/sleep)
 python3 -m unittest -v tests/test_settings.py  # 단위·통합 37개
 ```
 macOS 없이도 돌아가도록 `tests/fakebin/`에 가짜 명령을 두었습니다. 같은 테스트를 v2.1 코드에 돌리면 18개가 실패합니다. 테스트가 실제 버그를 잡는다는 확인입니다.
