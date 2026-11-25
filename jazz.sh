@@ -247,12 +247,24 @@ write_record
 # 소리 있는 자동재생은 막히는 경우가 많으므로 음소거로 먼저 시작한 뒤 소리를 켬
 if [[ "$LOC" == *"/watch"* ]]; then
   sleep 3; check_abort
-  PLAY=$(tjs "var v=document.querySelector('video'); if(v){v.muted=true; v.play().catch(()=>{}); 'started muted'} else {'no video'}")
-  check_abort "$PLAY"
-  sleep 3; check_abort
-  STATE_MSG=$(tjs "var v=document.querySelector('video'); if(v){v.muted=false; v.play().catch(()=>{}); 'paused=' + v.paused + ' muted=' + v.muted + ' time=' + v.currentTime} else {'no video'}")
-  check_abort "$STATE_MSG"
-  vlog "재생 시도: $PLAY / 상태: $STATE_MSG"
+  # <video> 가 늦게 생길 수 있어 2초 간격 최대 10번(약 20초) 기다림 (#21). 기다리는 동안에도 중단 요청 확인
+  PLAY=""; TRY=0
+  while [ "$TRY" -lt 10 ]; do
+    TRY=$((TRY + 1))
+    PLAY=$(tjs "var v=document.querySelector('video'); if(v){v.muted=true; v.play().catch(()=>{}); 'started muted'} else {'no video'}")
+    check_abort "$PLAY"
+    [ "$PLAY" = "started muted" ] && break
+    sleep 2; check_abort
+  done
+  if [ "$PLAY" != "started muted" ]; then
+    vlog "재생 시도: no video (대기 시간 초과, ${TRY}번 시도)"
+  else
+    [ "$TRY" -gt 1 ] && PLAY="$PLAY (영상 대기 $(( (TRY - 1) * 2 ))초)"
+    sleep 3; check_abort
+    STATE_MSG=$(tjs "var v=document.querySelector('video'); if(v){v.muted=false; v.play().catch(()=>{}); 'paused=' + v.paused + ' muted=' + v.muted + ' time=' + v.currentTime} else {'no video'}")
+    check_abort "$STATE_MSG"
+    vlog "재생 시도: $PLAY / 상태: $STATE_MSG"
+  fi
 else
   vlog "영상 페이지가 아니라서 재생 안 함"
 fi
