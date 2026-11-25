@@ -94,6 +94,13 @@ class TestPmset(Base):
         self.assertIsNone(P("Repeating power events:\n  sleep at 11:00PM every day"))
         self.assertEqual(P("Repeating power events:\n  wakepoweron at 7:55AM ??\n"), "unknown")
 
+    def test_parse_real_mac_output(self):           # #15: 실제 Mac 출력 (2026-11-25)
+        out = ("Repeating power events:\n  wakepoweron at 7:55AM every day\n"
+               "Scheduled power events:\n"
+               " [0]  wake at 11/22/2026 08:56:12 by 'com.apple.alarm.user-invisible-com.apple.osanalytics.hardhighengagementtimer'\n"
+               " [1]  wake at 11/22/2026 11:37:58 by 'com.apple.alarm.user-invisible-com.apple.calaccessd.travelEngine.periodicRefreshTimer'\n")
+        self.assertEqual(j.parse_repeat_wake(out), ("MTWRFSU", "07:55:00"))   # 1회성 시스템 깨우기는 무시
+
     def test_reapply_when_user_changed_time(self):      # #12: 존재 여부만 보면 건너뛰던 경우
         c, _ = j.validate({"wake_lead_min": 5, "alarms": [self.alarm(start="08:00", end="", wake=True)]})
         j.PMSET_STATE.parent.mkdir(parents=True, exist_ok=True); j.PMSET_STATE.write_text("MTWRFSU 07:55:00\n")
