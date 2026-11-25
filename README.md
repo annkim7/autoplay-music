@@ -19,7 +19,7 @@
 | **기술** | Bash(macOS 3.2 호환), AppleScript, launchd, pmset, Python 표준 라이브러리 HTTP 서버, Vanilla JS |
 | **기간** | 2026-11-01 파일럿 → 11-24 v3 (실사용 23일분 로그 기반) |
 | **역할 분담** | 나: 요구사항·판단·실기기 테스트·리뷰 조율 / Claude: 구현·문서 / 검수 AI: 독립 리뷰 ([자세히](docs/ai-collaboration.md)) |
-| **테스트** | 시나리오 24개 + 단위·통합 31개, CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
+| **테스트** | 시나리오 24개 + 단위·통합 37개, CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
 
 ## 진행 과정
 
@@ -110,7 +110,7 @@ flowchart TB
 
 ```bash
 bash tests/test_jazz.sh                       # 시나리오 24개 (가짜 osascript/date/sleep)
-python3 -m unittest -v tests/test_settings.py  # 단위·통합 31개
+python3 -m unittest -v tests/test_settings.py  # 단위·통합 37개
 ```
 macOS 없이도 돌아가도록 `tests/fakebin/`에 가짜 명령을 두었습니다. 같은 테스트를 v2.1 코드에 돌리면 18개가 실패합니다. 테스트가 실제 버그를 잡는다는 확인입니다.
 실제 Brave, launchd, pmset 동작은 [#15 실기기 검증 체크리스트](https://github.com/annkim7/autoplay-music/issues/15)로 따로 관리합니다.
