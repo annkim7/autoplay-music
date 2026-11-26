@@ -9,6 +9,8 @@
 <p align="center"><img src="docs/images/settings.png" width="560" alt="설정 화면"></p>
 <p align="center"><sub>설정 화면. 알람마다 시작·종료 시간, 요일, 검색어, 볼륨, Mac 깨우기를 정함 (예시 데이터로 렌더링)</sub></p>
 
+**목차:** [한눈에 보기](#한눈에-보기) · [설치](#설치-macos) · [사용법](#사용법) · [파일 구성](#파일-구성) · [테스트](#테스트) · [진행 과정](#진행-과정) · [기술적으로 흥미로웠던 문제](#기술적으로-흥미로웠던-문제) · [AI 협업 방식](#ai-협업-방식-요약) · [한계](#한계와-다음-할-일)
+
 ---
 
 ## 한눈에 보기
@@ -19,7 +21,153 @@
 | **기술** | Bash(macOS 3.2 호환), AppleScript, launchd, pmset, Python 표준 라이브러리 HTTP 서버, Vanilla JS |
 | **기간** | 2026-11-01 파일럿 → 11-24 v3 (실사용 23일분 로그 기반) |
 | **역할 분담** | 나: 요구사항·판단·실기기 테스트·리뷰 조율 / Claude: 구현·문서 / 검수 AI: 독립 리뷰 ([자세히](docs/ai-collaboration.md)) |
-| **테스트** | 시나리오 32개 + 단위·통합 37개, CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
+| **테스트** | `jazz.sh` 시나리오 14개(검사 32개) + 설정 서버 단위·통합 테스트 37개. CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
+
+---
+
+## 설치 (macOS)
+
+### 준비물
+
+- **macOS** — 설정 서버는 macOS가 아니면 "macOS 전용입니다."를 출력하고 종료합니다.
+- **Brave Browser** — 메뉴에서 **보기 > 개발자 > Apple Events의 자바스크립트 허용**을 켭니다. `jazz.sh`가 AppleScript로 탭 안에서 JavaScript를 실행하기 때문입니다.
+- **`/usr/bin/python3`** — `jazz_settings.command`가 이 경로의 python3를 사용합니다. 없으면 `xcode-select --install`로 설치합니다. 표준 라이브러리만 쓰므로 `pip install`은 필요 없습니다.
+- **자동화(Automation) 권한** — `jazz.sh`는 AppleScript(`osascript`)로 Brave를 제어합니다. 처음 Mac에서 실행하면 macOS가 Brave 제어를 허용할지 묻거나 막는 경우가 많습니다. 재생이 안 되거나 `jazz.log`에 `탭 만들기 실패: …`가 보이면 **시스템 설정 > 개인정보 보호 및 보안 > 자동화**에서 Brave 제어를 요청한 앱(터미널, python3, bash 등)에 Brave가 허용되어 있는지 확인하세요.
+
+### 받기
+
+```bash
+git clone <this repo> ~/scripts
+cd ~/scripts
+```
+
+> **왜 꼭 `~/scripts`인가요?**
+> `jazz.sh`는 로그를 항상 `~/scripts/jazz.log`에 씁니다(경로 고정). 설정 화면의 "현재 상태" 패널은 **레포 폴더 안의** `jazz.log`를 읽습니다.
+> 다른 위치에 받으면 알람은 동작해도 화면에 로그가 보이지 않습니다.
+> `~/scripts` 폴더가 아예 없으면 `jazz.log`를 열지 못해 그 로그는 남지 않습니다. 스크립트는 멈추지 않고 계속 실행됩니다. 이때 출력은 터미널에서 직접 실행했다면 터미널로 가고, launchd 예약 실행이면 따로 저장되지 않습니다(LaunchAgent에 출력 경로를 지정하지 않음).
+
+---
+
+## 사용법
+
+### 1. 설정 화면 열기
+
+```bash
+./jazz_settings.command        # Finder에서 더블클릭해도 됩니다
+# 또는
+python3 jazz_settings.py
+```
+
+- 브라우저에 `http://127.0.0.1:8765` 설정 화면이 열립니다.
+- 이미 실행 중이면 새로 띄우지 않고 기존 화면만 엽니다. 포트 8765를 다른 프로그램이 쓰고 있으면 안내 문구를 출력하고 종료합니다.
+- 터미널 창을 닫거나 `Ctrl+C`를 누르면 **설정 서버만** 꺼집니다. 이미 적용한 알람은 launchd가 실행하므로 서버 없이도 울립니다.
+
+### 2. 알람 편집
+
+알람마다 이름, 켜기/끄기, 시작·종료 시간(종료는 비워 둘 수 있음), 요일, YouTube 검색어, 볼륨(0~100, 비우면 그대로), **Mac 깨우기**를 정합니다.
+화면 위쪽의 **미리 깨우기**(0~60분)는 "Mac 깨우기"를 켠 알람의 시작 몇 분 전에 Mac을 깨울지 정합니다.
+
+- 알람은 최대 20개까지 만들 수 있습니다.
+- "Mac 깨우기"는 **켜진 알람 중 하나에만** 지정할 수 있습니다 (pmset 반복 예약 제한, [#14](https://github.com/annkim7/autoplay-music/issues/14)).
+- 종료 시간이 시작보다 이르면(예: 22:00 → 00:00) 다음 날 종료로 예약됩니다.
+- 화면에는 알람 ID 입력 칸이 없습니다. ID가 없는 새 알람은 저장할 때 서버가 `a` + 무작위 16진수 8자리로 정합니다. ID `test`는 재생 테스트 전용으로 예약되어 있어서, `alarms.json`에 `"id": "test"`인 알람이 있으면 저장할 때 무작위 ID로 바뀝니다.
+
+### 3. 저장과 적용
+
+| 버튼 | 하는 일 |
+|---|---|
+| **설정만 저장** | `alarms.json`(초안)만 저장합니다. 실제 예약은 바뀌지 않습니다. |
+| **저장하고 적용** | 초안 저장 + `alarms/<id>.conf` 생성 + LaunchAgent 등록 + pmset 깨우기 설정. pmset 값이 실제로 바뀔 때만 관리자 암호 창이 뜹니다. |
+| **▶ 지금 재생 테스트** | 화면의 **현재 값**으로 `alarms/test.conf`를 만들고 `jazz.sh start test --force`를 실행합니다(저장하지 않아도 됨). |
+| **■ 테스트 탭 닫기** | `jazz.sh stop test`를 실행해 재생 테스트로 연 탭을 닫습니다. |
+
+- 적용 도중 launchd 등록이 실패하면 예약과 conf 파일을 적용 전 상태로 되돌립니다. pmset만 실패하면(예: 암호 창 취소) 예약은 적용된 채로 두고 경고를 보여 줍니다.
+- **기존 예약 주의:** 적용하면 이 `jazz.sh`를 실행하는 다른 LaunchAgent(예: 예전 버전의 `com.user.jazz`)를 레포 폴더에 `launchagent_backup_<파일이름>`으로 백업한 뒤 제거합니다.
+
+### 4. `jazz.sh` 직접 실행 (선택)
+
+평소에는 launchd가 실행하지만, 터미널에서 직접 돌려 볼 수도 있습니다.
+
+```bash
+./jazz.sh start <알람ID>            # 재생 (켜짐·요일·늦은 실행 검사 후)
+./jazz.sh start <알람ID> --force    # 위 검사를 건너뛰고 바로 재생
+./jazz.sh stop  <알람ID>            # 이 알람이 연 탭 닫기
+./jazz.sh                           # 인자 없음 = start morning (예전 예약과 호환)
+```
+
+- 알람ID는 영문 소문자·숫자·`_`·`-`만 쓸 수 있습니다.
+- `morning`은 conf 파일이 없어도 기본값(`jazz playlist`, 매일)으로 실행됩니다. 다른 ID는 `alarms/<id>.conf`가 있어야 하므로 먼저 설정 화면에서 적용해야 합니다.
+- 출력은 화면이 아니라 `~/scripts/jazz.log`에 쌓입니다.
+- 실행 기록은 Obsidian 노트 `~/Documents/Obsidian/rules/로그/재즈 자동재생 로그.md`에도 한 줄씩 추가합니다. 노트에 쓰지 못하면 `jazz.log`에 "볼트 기록 실패"만 남기고 계속 진행합니다. 볼트 위치는 환경변수 `JAZZ_VAULT`로 바꿀 수 있지만, 설정 화면이 만드는 LaunchAgent에는 환경변수가 들어가지 않으므로 **예약 실행에는 적용되지 않고** 직접 실행할 때(그리고 테스트)만 적용됩니다.
+- 기본 볼트 경로가 `~/Documents` 아래에 있어서, launchd로 예약 실행될 때는 macOS의 Documents 폴더 접근 제한 때문에 노트 쓰기가 실패할 수 있습니다. 파일럿 때 이 가능성 때문에 모든 출력을 `jazz.log`로 남기게 했습니다([01-pilot](docs/01-pilot.md)). 실패해도 위처럼 "볼트 기록 실패"만 남기고 재생은 계속됩니다.
+
+---
+
+## 파일 구성
+
+### 레포에 들어 있는 파일
+
+| 경로 | 설명 |
+|---|---|
+| [`jazz.sh`](jazz.sh) | 실제 재생·종료 스크립트. `start\|stop <id> [--force]`. 새 탭을 직접 만들어 그 탭 id에서만 JS를 실행하고, 알람별 잠금·중단 요청으로 start/stop 충돌을 막습니다. |
+| [`jazz_settings.py`](jazz_settings.py) | `127.0.0.1:8765` 로컬 설정 서버(Python 표준 라이브러리). 입력 검증 → 저장/적용 → launchd·pmset 등록. |
+| [`jazz_settings.html`](jazz_settings.html) | 설정 화면(Vanilla JS). 서버 API만 호출하며, 서버가 실행마다 바뀌는 토큰을 넣어 전달합니다. |
+| [`jazz_settings.command`](jazz_settings.command) | 더블클릭 실행기. 레포 폴더로 이동해 `/usr/bin/python3 jazz_settings.py`를 실행합니다. |
+| [`alarms.example.json`](alarms.example.json) | `alarms.json` 형식 예시(아침 알람 + 자정을 넘기는 수면 알람). 서버가 자동으로 읽지는 않으며, `alarms.json`이 없으면 서버는 아침 알람 하나만 있는 기본값을 보여 줍니다. 예시로 시작하려면 `cp alarms.example.json alarms.json` 후 설정 화면을 여세요. |
+| [`tests/`](tests/) | `test_jazz.sh`(jazz.sh 시나리오), `test_settings.py`(설정 서버 단위·통합), `fakebin/`(가짜 `osascript`·`date`·`sleep`·`caffeinate`) |
+| [`docs/`](docs/) | 단계별 기록(`01`~`04`), [아키텍처](docs/architecture.md), [AI 협업](docs/ai-collaboration.md), [검수 원문](docs/review/), [로그 근거](docs/evidence/log-excerpts.md), 스크린샷(`images/`) |
+| [`release-notes/`](release-notes/) | 버전별 릴리스 노트 `v0.1.md` ~ `v3.2.md`, 그리고 태그·GitHub 릴리스를 만드는 `create-releases.sh`(관리자용, `gh` 로그인 필요, 원본 레포 대상) |
+| [`.github/workflows/test.yml`](.github/workflows/test.yml) | push·PR마다 Ubuntu와 macOS에서 테스트와 문법 검사 실행 |
+
+### 실행하면 생기는 파일
+
+`alarms.json`, `alarms/`, `state/`, `jazz.log*`는 `.gitignore`에 들어 있습니다. 단, `alarms.json.broken-*`와 `launchagent_backup_*.plist`는 무시 목록에 없어 `git status`에 새 파일로 보이니 커밋하지 않도록 주의하세요.
+
+| 경로 | 설명 |
+|---|---|
+| `alarms.json` | 설정 초안. 화면이 읽고 씁니다. 깨져 있으면 `alarms.json.broken-<시각>`으로 보존하고 기본값을 보여 줍니다. |
+| `alarms/<id>.conf` | 적용된 알람 설정. `jazz.sh`가 `source`하지 않고 `KEY=VALUE`로 읽습니다. `test.conf`는 재생 테스트용입니다. |
+| `state/applied.json` | 마지막으로 적용한 설정. 초안과 다르면 화면에 "아직 예약에 적용되지 않은 변경이 있습니다. “저장하고 적용”을 눌러야 실제 알람이 바뀝니다." 배너가 뜹니다. |
+| `state/pmset_applied.txt`, `state/launchd_broken.json` | 마지막 pmset 적용 값 / 롤백 중 재등록에 실패해 지금 예약되지 않은 항목 |
+| `state/<id>.lock/`, `<id>.cancel`, `<id>.tab` | 실행 잠금 / 중단 요청 / 연 탭 기록(탭 id, 영상 id, 시작 시각) |
+| `jazz.log`, `jazz.log.1` | 실행 로그. 1MB를 넘으면 `jazz.log.1`로 넘깁니다. |
+| `launchagent_backup_*.plist` | 적용 시 제거한 기존 LaunchAgent의 백업 |
+| `~/Library/LaunchAgents/com.<사용자이름>.jazz.<id>.start.plist` / `.stop.plist` | 알람별 launchd 예약 (레포 밖) |
+
+### 구조
+
+```mermaid
+flowchart TB
+  UI[jazz_settings.html] -- "fetch + X-Token" --> S[jazz_settings.py<br/>127.0.0.1:8765]
+  S -- 저장 --> J[(alarms.json<br/>초안)]
+  S -- 적용 --> C[(alarms/&lt;id&gt;.conf)]
+  S -- 적용 --> L[LaunchAgents<br/>com.&lt;user&gt;.jazz.&lt;id&gt;.start/stop]
+  S -- "적용 (관리자 암호)" --> P[pmset repeat wakeorpoweron]
+  L -- 예약 시각 --> X[jazz.sh start/stop &lt;id&gt;]
+  X -- 읽기 --> C
+  X -- "AppleScript (탭 id 고정)" --> B[Brave / YouTube]
+  X --> ST[(state/: 잠금·중단 요청·탭 기록)]
+```
+자세히: [docs/architecture.md](docs/architecture.md)
+
+---
+
+## 테스트
+
+macOS나 Brave가 없어도 돌아갑니다. `tests/fakebin/`의 가짜 명령이 `osascript`·`date`·`sleep`·`caffeinate`를 대신합니다.
+
+```bash
+bash tests/test_jazz.sh                        # jazz.sh 시나리오 14개 (검사 32개)
+python3 -m unittest -v tests/test_settings.py  # 설정 서버 단위·통합 테스트 37개
+bash -n jazz.sh && python3 -m py_compile jazz_settings.py   # 문법 검사 (CI와 동일)
+```
+
+- `test_jazz.sh`는 마지막에 `결과: 32 통과, 0 실패`처럼 요약을 출력합니다.
+- CI는 `/bin/bash`로 실행하므로 macOS 러너에서는 **bash 3.2**로 돕니다. 한글 URL 인코딩 버그([#7](https://github.com/annkim7/autoplay-music/issues/7))는 bash 3.2에서만 재현되기 때문입니다. 로컬 Mac에서도 `/bin/bash tests/test_jazz.sh`로 같은 조건을 만들 수 있습니다.
+- v3.0 시점의 테스트(시나리오 검사 21개 + 단위·통합 25개)를 v2.1 코드에 돌리면 18개가 실패했습니다. 테스트가 실제 버그를 잡는다는 확인입니다([v3.0 노트](release-notes/v3.0.md)).
+- 가짜 명령으로 확인할 수 없는 실제 Brave, launchd, pmset 동작은 [#15 실기기 검증 체크리스트](https://github.com/annkim7/autoplay-music/issues/15)로 확인했습니다(9개 항목 완료, 2026-11-25). 검증 중 나온 수정 2건은 v3.2에 반영했습니다.
+
+---
 
 ## 진행 과정
 
@@ -39,7 +187,7 @@
 
 **1. 잠자기 + launchd = "늦은 알람"**
 launchd는 Mac이 잠든 사이 놓친 예약을 깨어난 직후 실행합니다. 그래서 아침 알람은 10여 분 늦게 울렸고, 저녁 22:00 알람이라면 다음 날 아침에 울릴 수도 있었습니다.
-→ `pmset repeat wakeorpoweron`으로 미리 깨우고, 실행할 때 "예정 구간(시작~종료)을 지났는지"와 "오늘이 예정 요일인지(자정을 넘긴 경우 어제)"를 검사합니다.
+→ `pmset repeat wakeorpoweron`으로 미리 깨우고, 실행할 때 "예정 구간(시작~종료, 종료가 없으면 30분)을 지났는지"와 "오늘이 예정 요일인지(자정을 넘긴 경우 어제)"를 검사합니다.
 
 **2. 실기기에서만 드러난 레이스 컨디션** ([근거 로그](docs/evidence/log-excerpts.md))
 재생(start) 도중 종료(stop)가 오면, stop이 탭을 닫은 뒤에도 start가 계속 진행해 **사용자가 보던 다른 탭에 JS를 실행**했습니다.
@@ -78,60 +226,14 @@ flowchart LR
 
 자세한 내용: [docs/ai-collaboration.md](docs/ai-collaboration.md) · 검수 원문: [docs/review/](docs/review/2026-11-24-review-v2.1.md)
 
-## 구조
-
-```mermaid
-flowchart TB
-  UI[jazz_settings.html] -- "fetch + X-Token" --> S[jazz_settings.py<br/>127.0.0.1:8765]
-  S -- 저장 --> J[(alarms.json<br/>초안)]
-  S -- 적용 --> C[(alarms/&lt;id&gt;.conf)]
-  S -- 적용 --> L[LaunchAgents<br/>com.&lt;user&gt;.jazz.&lt;id&gt;.start/stop]
-  S -- "적용 (관리자 암호)" --> P[pmset repeat wakeorpoweron]
-  L -- 예약 시각 --> X[jazz.sh start/stop &lt;id&gt;]
-  X -- 읽기 --> C
-  X -- "AppleScript (탭 id 고정)" --> B[Brave / YouTube]
-  X --> ST[(state/: 잠금·중단 요청·탭 기록)]
-```
-자세히: [docs/architecture.md](docs/architecture.md)
-
-## 실행 방법 (macOS)
-
-1. Brave 메뉴에서 **보기 > 개발자 > Apple Events의 자바스크립트 허용**을 켭니다.
-2. `python3`가 필요합니다(`xcode-select --install`).
-3. 실행:
-   ```bash
-   git clone <this repo> ~/scripts && cd ~/scripts
-   ./jazz_settings.command        # 브라우저에 설정 화면이 열림
-   ```
-4. 알람을 편집한 뒤 **저장하고 적용**을 누릅니다. launchd 예약이 등록되고, pmset 변경이 있을 때만 관리자 암호 창이 뜹니다.
-
-> `jazz.sh`의 로그 경로는 `~/scripts/jazz.log`로 고정되어 있습니다. Obsidian 볼트 경로는 `JAZZ_VAULT`로 바꿀 수 있습니다.
-
-## 테스트
-
-```bash
-bash tests/test_jazz.sh                       # 시나리오 32개 (가짜 osascript/date/sleep)
-python3 -m unittest -v tests/test_settings.py  # 단위·통합 37개
-```
-macOS 없이도 돌아가도록 `tests/fakebin/`에 가짜 명령을 두었습니다. 같은 테스트를 v2.1 코드에 돌리면 18개가 실패합니다. 테스트가 실제 버그를 잡는다는 확인입니다.
-실제 Brave, launchd, pmset 동작은 [#15 실기기 검증 체크리스트](https://github.com/annkim7/autoplay-music/issues/15)로 확인했습니다(9개 항목 완료, 2026-11-25). 검증 중 나온 수정 2건은 v3.2에 반영했습니다.
-
 ## 한계와 다음 할 일
+
 - pmset 반복 깨우기는 1개만 저장되므로 "Mac 깨우기"는 알람 하나만 가능합니다. → [#14](https://github.com/annkim7/autoplay-music/issues/14)
 - 같은 Mac의 다른 사용자도 `127.0.0.1:8765`에 접근할 수 있습니다(재생과 예약 변경 수준).
+- 로그 경로가 `~/scripts/jazz.log`로 고정되어 있어 레포를 다른 위치에 두면 설정 화면에서 로그를 볼 수 없습니다.
 
 ## 이 레포를 정리한 방법
+
 - **커밋 이력:** 작업할 때 남긴 백업 파일(`jazz.sh.bak` ~ `.prev7`)과 실행 로그 시각을 맞춰 재구성했습니다. 파일럿 원본은 줄바꿈이 사라진 채 백업되어 있어 줄바꿈만 복원했습니다.
 - **이슈:** v0~v2.1 이슈는 로그와 커밋을 근거로 사후에 작성했습니다(`retro` 라벨). v3 이슈는 외부 검수 보고서의 항목입니다.
 - **개인정보:** 개인 경로와 사용자 이름은 공개용으로 바꿨습니다.
-
-## 레포 구조
-```
-jazz.sh                   실행 스크립트 (start|stop <id> [--force])
-jazz_settings.py          로컬 설정 서버
-jazz_settings.html        설정 화면
-jazz_settings.command     더블클릭 실행기
-alarms.example.json       설정 예시
-tests/                    시나리오·단위 테스트, 가짜 macOS 명령
-docs/                     단계별 기록, 아키텍처, AI 협업, 검수 원문, 로그 근거
-```
