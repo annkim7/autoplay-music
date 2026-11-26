@@ -93,7 +93,8 @@ wakepoweron at 7:55AM Some days
 | [#22](https://github.com/annkim7/autoplay-music/pull/22) ← [#21](https://github.com/annkim7/autoplay-music/issues/21) | 16:11:05 실행 `재생 시도: no video / 상태: paused=false` — `<video>`가 늦게 생겨 음소거 시작을 건너뜀 | 2초 간격 최대 10번 기다림(대기 중에도 중단 요청 확인), 끝까지 없으면 "대기 시간 초과"로 기록 |
 
 ### 실기기에서 확인된 것 (#15)
-- 22:00 launchd 실행 → 00:00 종료(id 일치), 08:00 정시 재생
+- 22:00 launchd 실행 → 00:00 종료(id 일치), 08:00 정시 재생, 08:30 아침 종료
+- `pmset -g log`: 잠든 상태에서 07:55:01 예약 깨우기 → 08:00:03 정시 실행 (11/22)
 - AppleScript `make new tab`이 숫자 탭 id를 반환
 - 재생 직후 종료: 시작 6초 만의 stop → start 중단 → 탭 닫음
 - 재생 도중 탭이 닫히면 다른 탭을 건드리지 않고 중단
