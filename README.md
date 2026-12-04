@@ -161,7 +161,7 @@ python3 -m venv .venv                          # Homebrew Python 3.13에서 확�
 | [`alarms.example.json`](alarms.example.json) | `alarms.json` 형식 예시(아침 알람 + 자정을 넘기는 수면 알람). 서버가 자동으로 읽지는 않으며, `alarms.json`이 없으면 서버는 아침 알람 하나만 있는 기본값을 보여 줍니다. 예시로 시작하려면 `cp alarms.example.json alarms.json` 후 설정 화면을 여세요. |
 | [`tests/`](tests/) | `test_jazz.sh`(jazz.sh 시나리오), `test_settings.py`(설정 서버 단위·통합), `test_app.py`(앱 진입점, pywebview 없이 가짜 창으로), `fakebin/`(가짜 `osascript`·`date`·`sleep`·`caffeinate`) |
 | [`docs/`](docs/) | 단계별 기록(`01`~`04`), [아키텍처](docs/architecture.md), [AI 협업](docs/ai-collaboration.md), [검수 원문](docs/review/), [로그 근거](docs/evidence/log-excerpts.md), 스크린샷(`images/`) |
-| [`release-notes/`](release-notes/) | 버전별 릴리스 노트 `v0.1.md` ~ `v3.2.md`, 그리고 태그·GitHub 릴리스를 만드는 `create-releases.sh`(관리자용, `gh` 로그인 필요, 원본 레포 대상) |
+| [`release-notes/`](release-notes/) | 버전별 릴리스 노트 `v0.1.md` ~ `v4.0.md`, 그리고 태그·GitHub 릴리스를 만드는 `create-releases.sh`(관리자용, `gh` 로그인 필요, 원본 레포 대상) |
 | [`.github/workflows/test.yml`](.github/workflows/test.yml) | push·PR마다 Ubuntu와 macOS에서 테스트와 문법 검사 실행 |
 
 ### 실행하면 생기는 파일
@@ -227,8 +227,9 @@ bash -n jazz.sh && python3 -m py_compile jazz_settings.py jazz_app.py && bash -n
 | **v3 외부 검수** | 레이스 컨디션, bash 3.2 한글 깨짐, 탭 가정 오류 등 | 잠금+중단 요청, 탭 고정, 저장/적용 분리 | [04-external-review](docs/04-v3-external-review.md) · [PR](https://github.com/annkim7/autoplay-music/pulls?q=is%3Apr) · [#7](https://github.com/annkim7/autoplay-music/issues/7)~[#13](https://github.com/annkim7/autoplay-music/issues/13) |
 | **v3.1 2차 검수** | 적용 도중 실패하면 부분 적용 상태로 남음, pmset 비교가 일부만 반영됨, 중단 요청 유실 | 적용 롤백, pmset 실제 값 해석, 잠금 뒤 정리 | [04-external-review](docs/04-v3-external-review.md) · [#17](https://github.com/annkim7/autoplay-music/issues/17) [#12](https://github.com/annkim7/autoplay-music/issues/12) [#19](https://github.com/annkim7/autoplay-music/issues/19) |
 | **v3.2 실기기 검증** | 요일 지정 pmset 출력이 `Some days`, 영상 요소가 늦게 생기면 음소거 시작을 건너뜀 | 실제 출력 기준 비교, 영상 대기 루프 | [#15](https://github.com/annkim7/autoplay-music/issues/15) · [#20](https://github.com/annkim7/autoplay-music/pull/20) [#22](https://github.com/annkim7/autoplay-music/pull/22) |
+| **v4.0 데스크톱 앱** | 설정 화면을 앱 창으로 열고 싶었음. 복사본에서 적용하면 실제 예약이 덮어쓰임 | pywebview 데스크톱 창, 복사본 적용 전 경고·확인 | [#24](https://github.com/annkim7/autoplay-music/issues/24) · [PR #25](https://github.com/annkim7/autoplay-music/pull/25) [#23](https://github.com/annkim7/autoplay-music/pull/23) |
 
-버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` → `v3.1` → `v3.2` (노트 원문: [release-notes/](release-notes/))
+버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` → `v3.1` → `v3.2` → `v4.0` (노트 원문: [release-notes/](release-notes/))
 
 ## 기술적으로 흥미로웠던 문제
 
