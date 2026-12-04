@@ -5,6 +5,7 @@
 
   "설정만 저장"   → alarms.json (초안)만 저장. 실제 예약·conf는 바뀌지 않음
   "저장하고 적용" → alarms.json + alarms/<id>.conf + LaunchAgent + pmset, 그리고 state/applied.json
+                    실제 예약이 다른 폴더의 jazz.sh 를 쓰고 있으면(복사본에서 실행) 화면에서 확인을 받은 뒤에만 적용
   재생/종료 테스트 → 화면의 현재 값으로 alarms/test.conf 를 만들어 'jazz.sh start|stop test' 실행
 """
 import getpass, http.server, json, os, plistlib, re, secrets, subprocess, sys, threading, time, urllib.request, webbrowser
@@ -23,6 +24,7 @@ SCRIPT = BASE / "jazz.sh"
 LOG = BASE / "jazz.log"
 HTML = BASE / "jazz_settings.html"
 AGENTS = Path.home() / "Library" / "LaunchAgents"
+LIVE_DEFAULT = Path.home() / "scripts"   # 설치 위치 (README). 예약이 하나도 없을 때의 "실제 위치"
 PREFIX = f"com.{getpass.getuser()}.jazz."   # 예: com.<사용자이름>.jazz.
 TEST_ID = "test"
 TOKEN = secrets.token_hex(16)
@@ -175,6 +177,45 @@ def scan_agents():
             except Exception: continue
             if isinstance(pl, dict): out.append((p, pl))
     return out
+
+# ---------- 실제 설치 위치 확인 (복사본에서 적용해 실제 예약을 덮어쓰는 일 방지, #24 후속) ----------
+def live_dirs():
+    """지금 LaunchAgent 가 실행하는 jazz.sh 의 폴더들 (정렬). 그런 예약이 없으면 설치 위치 ~/scripts
+    com.<user>.jazz.* 뿐 아니라 예전 라벨(com.user.jazz 등)도 이름이 jazz.sh 인 파일을 실행하면 포함한다.
+    (관계없는 jazz.sh 가 잡히면 확인을 한 번 더 묻는 쪽으로만 틀림)"""
+    dirs = set()
+    for p, pl in scan_agents():
+        args = pl.get("ProgramArguments")
+        args = [str(x) for x in args] if isinstance(args, list) else []
+        if "Program" in pl: args.append(str(pl["Program"]))
+        for a in args:
+            if Path(a).name == "jazz.sh":
+                try: dirs.add(str(Path(a).expanduser().resolve().parent))
+                except Exception: pass
+    return sorted(dirs) or [str(LIVE_DEFAULT.expanduser().resolve())]
+
+def location():
+    """이 서버의 폴더(base)와 실제 예약이 쓰는 폴더(live). live 가 정확히 [base] 일 때만 실제 위치"""
+    base, live = str(BASE.resolve()), live_dirs()
+    return {"base": base, "live": live, "is_live": live == [base]}
+
+def copy_apply_message(loc):
+    return ("이 설정 화면은 실제 설치 위치가 아닌 폴더에서 실행 중입니다.\n"
+            f"  이 폴더: {loc['base']}\n"
+            f"  지금 알람 예약이 실행하는 폴더: {', '.join(loc['live'])}\n"
+            "“저장하고 적용”하면 실제 알람 예약(launchd)과 Mac 깨우기(pmset)가 이 폴더의 설정과 jazz.sh 로 바뀌고, "
+            "이 폴더의 설정에 없는 알람 예약은 삭제됩니다. "
+            "단, 다른 폴더의 jazz.sh 를 실행하는 예전 이름의 예약(com.user.jazz 등)은 지우지 않으므로 함께 울릴 수 있습니다.")
+
+def location_notice():
+    """터미널 안내문 (실제 위치면 빈 문자열)"""
+    loc = location()
+    return "" if loc["is_live"] else "⚠ " + copy_apply_message(loc) + "\n  적용할 때 화면에서 한 번 더 확인을 묻습니다."
+
+def apply_confirmed(data, loc):
+    """화면이 보여 준 base·live 와 지금 값이 같을 때만 복사본 적용을 허용"""
+    c = data.get("confirm_copy")
+    return isinstance(c, dict) and c.get("base") == loc["base"] and c.get("live") == loc["live"]
 
 def bootstrap(dom, p):
     for attempt in range(3):
@@ -375,7 +416,7 @@ def config_payload():
     data, warn = read_data()
     applied = read_applied()
     return {**data, "warning": warn, "dirty": applied is None or applied != validate(data)[0],
-            "pmset_pending": pmset_pending(applied), "launchd_broken": get_broken()}
+            "pmset_pending": pmset_pending(applied), "launchd_broken": get_broken(), "location": location()}
 
 # ---------- HTTP ----------
 class H(http.server.BaseHTTPRequestHandler):
@@ -395,7 +436,7 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(200, HTML.read_text(encoding="utf-8").replace("__TOKEN__", TOKEN), "text/html; charset=utf-8")
         if self.path == "/api/config": return self.js(config_payload())
         if self.path == "/api/status": return self.js(status())
-        if self.path == "/api/ping": return self.js({"app": "jazz_settings"})
+        if self.path == "/api/ping": return self.js({"app": "jazz_settings", "base": str(BASE.resolve())})
         self.fail(404, "not found")
 
     def do_POST(self):
@@ -417,6 +458,11 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path in ("/api/save", "/api/apply"):
             clean, errs = validate(data)
             if errs: return self.js({"ok": False, "errors": errs}, 400)
+            if self.path == "/api/apply":                       # 저장·conf·launchd·pmset 어느 것도 건드리기 전에 확인
+                loc = location()
+                if not loc["is_live"] and not apply_confirmed(data, loc):
+                    return self.js({"ok": False, "needs_confirm": True, "location": loc,
+                                    "errors": [copy_apply_message(loc)]}, 409)
             atomic_write(DATA, json.dumps(clean, ensure_ascii=False, indent=2) + "\n")
             msgs = ["설정 저장 (초안)"]
             if self.path == "/api/apply":
@@ -425,16 +471,17 @@ class H(http.server.BaseHTTPRequestHandler):
                 except ApplyError as e:
                     return self.js({"ok": False, "errors": msgs + e.msgs,
                                     "data": {**clean, "dirty": True, "pmset_pending": pmset_pending(read_applied()),
-                                             "launchd_broken": get_broken()}}, 500)
+                                             "launchd_broken": get_broken(), "location": location()}}, 500)
                 msgs[0] = "설정 저장"; msgs += more
                 if pm_warn:
                     return self.js({"ok": False, "partial": True, "errors": msgs + [pm_warn],
-                                    "data": {**clean, "dirty": False, "pmset_pending": True, "launchd_broken": get_broken()}})
+                                    "data": {**clean, "dirty": False, "pmset_pending": True, "launchd_broken": get_broken(),
+                                             "location": location()}})
             else:
                 msgs.append("아직 예약에는 반영되지 않았습니다 — “저장하고 적용”을 누르세요.")
             return self.js({"ok": True, "messages": msgs, "data": {**clean, "dirty": self.path == "/api/save",
                                                                    "pmset_pending": pmset_pending(read_applied()),
-                                                                   "launchd_broken": get_broken()}})
+                                                                   "launchd_broken": get_broken(), "location": location()}})
         if self.path == "/api/test":
             errs = []
             a = validate_alarm(data.get("alarm"), 1, set(), errs)
@@ -448,19 +495,32 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.js({"ok": True, "messages": ["종료 테스트 실행 — 재생 테스트로 연 탭을 닫습니다"]})
         self.fail(404, "not found")
 
+# ---------- 서버 시작 (브라우저 실행과 데스크톱 앱 jazz_app.py 가 함께 씀) ----------
+class PortBusy(Exception): pass
+
+def server_url(): return f"http://{HOST}:{PORT}"
+
+def is_running(url):
+    """url 에 이 설정 서버가 떠 있는지 (/api/ping)"""
+    try: return json.loads(urllib.request.urlopen(url + "/api/ping", timeout=2).read()).get("app") == "jazz_settings"
+    except Exception: return False
+
+def open_server():
+    """새 서버를 만들어 반환. 이미 이 설정 서버가 떠 있으면 None. 다른 프로그램이 포트를 쓰면 PortBusy"""
+    try: return http.server.ThreadingHTTPServer((HOST, PORT), H)
+    except OSError:
+        if is_running(server_url()): return None
+        raise PortBusy(f"포트 {PORT} 를 다른 프로그램이 쓰고 있습니다. 그 프로그램을 끄고 다시 실행하세요.")
+
 if __name__ == "__main__":
     if sys.platform != "darwin": print("macOS 전용입니다."); sys.exit(1)
-    url = f"http://{HOST}:{PORT}"
-    try: srv = http.server.ThreadingHTTPServer((HOST, PORT), H)
-    except OSError:
-        try:
-            ok = json.loads(urllib.request.urlopen(url + "/api/ping", timeout=2).read()).get("app") == "jazz_settings"
-        except Exception: ok = False
-        if ok: print(f"이미 실행 중입니다 → {url}"); webbrowser.open(url)
-        else: print(f"포트 {PORT} 를 다른 프로그램이 쓰고 있습니다. 그 프로그램을 끄고 다시 실행하세요.")
-        sys.exit(0 if ok else 1)
+    url = server_url()
+    try: srv = open_server()
+    except PortBusy as e: print(e); sys.exit(1)
+    if srv is None: print(f"이미 실행 중입니다 → {url}"); webbrowser.open(url); sys.exit(0)
     print(f"재즈 알람 설정: {url}")
     print("이 창을 닫거나 Ctrl+C 를 누르면 설정 서버가 꺼집니다. (알람 자체는 서버 없이도 동작합니다)")
+    if (notice := location_notice()): print(notice)
     threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try: srv.serve_forever()
     except KeyboardInterrupt: print("\n종료")

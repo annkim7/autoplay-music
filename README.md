@@ -18,10 +18,10 @@
 | | |
 |---|---|
 | **문제** | 아침마다 직접 음악을 트는 일을 자동화하고 싶었음. 이후 저녁 수면용 알람, 설정 화면 요구가 추가됨 |
-| **기술** | Bash(macOS 3.2 호환), AppleScript, launchd, pmset, Python 표준 라이브러리 HTTP 서버, Vanilla JS |
+| **기술** | Bash(macOS 3.2 호환), AppleScript, launchd, pmset, Python 표준 라이브러리 HTTP 서버, Vanilla JS, (선택) pywebview 데스크톱 창 |
 | **기간** | 2026-11-01 파일럿 → 11-24 v3 (실사용 23일분 로그 기반) |
 | **역할 분담** | 나: 요구사항·판단·실기기 테스트·리뷰 조율 / Claude: 구현·문서 / 검수 AI: 독립 리뷰 ([자세히](docs/ai-collaboration.md)) |
-| **테스트** | `jazz.sh` 시나리오 14개(검사 32개) + 설정 서버 단위·통합 테스트 37개. CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
+| **테스트** | `jazz.sh` 시나리오 14개(검사 32개) + 설정 서버 단위·통합 테스트 52개 + 데스크톱 앱 진입점 테스트 19개(pywebview 미설치 시 3개 건너뜀). CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
 
 ---
 
@@ -31,7 +31,7 @@
 
 - **macOS** — 설정 서버는 macOS가 아니면 "macOS 전용입니다."를 출력하고 종료합니다.
 - **Brave Browser** — 메뉴에서 **보기 > 개발자 > Apple Events의 자바스크립트 허용**을 켭니다. `jazz.sh`가 AppleScript로 탭 안에서 JavaScript를 실행하기 때문입니다.
-- **`/usr/bin/python3`** — `jazz_settings.command`가 이 경로의 python3를 사용합니다. 없으면 `xcode-select --install`로 설치합니다. 표준 라이브러리만 쓰므로 `pip install`은 필요 없습니다.
+- **`/usr/bin/python3`** — `jazz_settings.command`가 이 경로의 python3를 사용합니다. 없으면 `xcode-select --install`로 설치합니다. 표준 라이브러리만 쓰므로 `pip install`은 필요 없습니다. (선택 기능인 [데스크톱 앱 창](#데스크톱-앱-창으로-열기-선택)만 가상환경과 pywebview가 필요합니다.)
 - **자동화(Automation) 권한** — `jazz.sh`는 AppleScript(`osascript`)로 Brave를 제어합니다. 처음 Mac에서 실행하면 macOS가 Brave 제어를 허용할지 묻거나 막는 경우가 많습니다. 재생이 안 되거나 `jazz.log`에 `탭 만들기 실패: …`가 보이면 **시스템 설정 > 개인정보 보호 및 보안 > 자동화**에서 Brave 제어를 요청한 앱(터미널, python3, bash 등)에 Brave가 허용되어 있는지 확인하세요.
 
 ### 받기
@@ -62,6 +62,34 @@ python3 jazz_settings.py
 - 이미 실행 중이면 새로 띄우지 않고 기존 화면만 엽니다. 포트 8765를 다른 프로그램이 쓰고 있으면 안내 문구를 출력하고 종료합니다.
 - 터미널 창을 닫거나 `Ctrl+C`를 누르면 **설정 서버만** 꺼집니다. 이미 적용한 알람은 launchd가 실행하므로 서버 없이도 울립니다.
 
+#### 데스크톱 앱 창으로 열기 (선택)
+
+브라우저 탭 대신 별도의 Mac 앱 창([pywebview](https://pywebview.flowrl.com/))에 같은 설정 화면을 띄울 수 있습니다. 화면과 기능(조회·저장·적용·재생/종료 테스트)은 브라우저 방식과 같습니다.
+
+처음 한 번, 레포 폴더에서 가상환경을 만들고 pywebview를 설치합니다.
+
+```bash
+python3 -m venv .venv                          # Homebrew Python 3.13에서 확인
+.venv/bin/pip install -r requirements-app.txt  # pywebview (+ macOS용 pyobjc)
+```
+
+그다음부터는 이렇게 실행합니다.
+
+```bash
+./jazz_app.command             # Finder에서 더블클릭해도 됩니다
+# 또는
+.venv/bin/python jazz_app.py
+```
+
+- 앱은 `jazz_settings.py`의 설정 서버를 백그라운드 스레드에서 띄우고, 앱 창에 `http://127.0.0.1:8765`를 불러옵니다. 토큰·Host 검사도 브라우저 방식과 같습니다.
+- 설정 서버가 이미 떠 있으면(예: 브라우저 방식으로 연 상태) 새로 띄우지 않고 그 서버를 창에 표시합니다. 이때 창을 닫아도 그 서버는 꺼지지 않습니다.
+- 포트 8765를 다른 프로그램이 쓰고 있으면 브라우저 방식과 같은 안내 문구를 출력하고 종료합니다.
+- 창을 닫으면 **앱이 직접 띄운 설정 서버만** 꺼집니다. 이미 적용한 알람은 launchd가 계속 실행합니다.
+- 앱은 **한 번만** 실행하는 것을 권장합니다. 앱을 두 번 띄우면 두 번째 창은 첫 번째 앱의 서버를 재사용하므로, 첫 번째 창을 닫으면 두 번째 창의 서버도 꺼집니다(브라우저 방식에서 터미널을 닫았을 때와 같음). 이때는 남은 창을 닫고 앱을 다시 실행하세요.
+- 화면에서 바꾸고 저장하지 않은 채 창을 닫으면(`Cmd+W`, `Cmd+Q`) "저장하지 않은 변경이 있습니다. 창을 닫을까요?" 확인 창이 뜹니다. 앱 창에서는 브라우저의 닫기 경고(`beforeunload`)가 동작하지 않아 앱이 0.5초마다 화면의 변경 여부를 읽어 대신 띄웁니다. 그래서 바꾸자마자(0.5초 안에) 닫으면 확인 창 없이 닫힐 수 있습니다.
+- 지원 Python: 앱 창은 `.venv`의 Python(Homebrew Python 3.13 + pywebview 6.2.1에서 확인)을 씁니다. 기본 `/usr/bin/python3`(3.9)에는 pywebview가 없고, 그 위에 설치하는 경우는 확인하지 않았습니다. `.venv`가 없으면 `jazz_app.command`가 설치 방법을 안내하고 종료합니다.
+- `.app` 번들이 아니라서 Dock에는 Python 아이콘으로 보이고, 실행한 터미널 창도 함께 열립니다.
+
 ### 2. 알람 편집
 
 알람마다 이름, 켜기/끄기, 시작·종료 시간(종료는 비워 둘 수 있음), 요일, YouTube 검색어, 볼륨(0~100, 비우면 그대로), **Mac 깨우기**를 정합니다.
@@ -83,6 +111,20 @@ python3 jazz_settings.py
 
 - 적용 도중 launchd 등록이 실패하면 예약과 conf 파일을 적용 전 상태로 되돌립니다. pmset만 실패하면(예: 암호 창 취소) 예약은 적용된 채로 두고 경고를 보여 줍니다.
 - **기존 예약 주의:** 적용하면 이 `jazz.sh`를 실행하는 다른 LaunchAgent(예: 예전 버전의 `com.user.jazz`)를 레포 폴더에 `launchagent_backup_<파일이름>`으로 백업한 뒤 제거합니다.
+
+#### 복사본 폴더에서 적용할 때 (경고·확인)
+
+설정 서버는 **자기 폴더**의 `alarms.json`·`jazz.sh`를 씁니다. 그래서 개발용 worktree나 다른 곳에 받은 복사본에서 화면을 열면 실제 설정 대신 그 폴더의 설정(없으면 기본값)이 보입니다. 이 상태에서 적용하면 실제 알람 예약이 그 폴더 기준으로 다시 쓰이고, 그 폴더 설정에 없는 알람 예약은 삭제됩니다.
+이를 막기 위해 서버는 다음과 같이 **실제 설치 위치**를 정하고, 자기 폴더와 비교합니다.
+
+- 실제 설치 위치 = 지금 `~/Library/LaunchAgents`의 예약이 실행하는 `jazz.sh`의 폴더. `com.<사용자이름>.jazz.*`뿐 아니라 예전 이름의 예약(`com.user.jazz` 등)도 이름이 `jazz.sh`인 파일을 실행하면 포함합니다. 그런 예약이 하나도 없으면(처음 설치) `~/scripts`.
+- 이 폴더가 실제 설치 위치와 **정확히 하나로 일치**할 때만 평소처럼 적용합니다. 예약들이 여러 폴더를 가리키는 섞인 상태라면 `~/scripts`에서 열어도 확인을 묻습니다.
+- 일치하지 않으면 화면을 열 때부터 빨간 배너("복사본에서 실행 중")로 두 폴더 경로를 보여 줍니다. 터미널(브라우저 방식, 또는 앱이 직접 서버를 띄운 경우)에도 같은 경고를 출력합니다.
+- 이때 **저장하고 적용**을 누르면 서버는 저장·conf·launchd·pmset 중 **아무것도 바꾸지 않고** 확인을 요청합니다(HTTP 409). 화면이 "이 폴더 / 지금 예약이 실행하는 폴더"를 보여 주는 확인 창을 띄우고, **확인**을 눌렀을 때만 화면이 본 두 경로를 함께 보내 적용합니다. 그사이 예약 상태가 바뀌었으면 다시 묻습니다. **취소**하면 아무것도 바뀌지 않습니다. 적용에 성공하면 이 폴더가 실제 위치가 되므로 배너는 바로 사라집니다.
+- 확인하고 적용해도 **다른 폴더의 `jazz.sh`를 실행하는 예전 이름의 예약**(예: `com.user.jazz`)은 지우지 않습니다(파일 이름만으로 다른 폴더의 예약을 지우지 않기 위해). 그 예약은 폴더마다 `state/`가 달라 실행 잠금이 공유되지 않으므로 함께 울릴 수 있습니다. 확인 창과 README의 이 안내로만 알립니다.
+- 이 확인은 실수를 막는 화면 단계이지 보안 경계가 아닙니다. 토큰을 아는 로컬 요청(curl 등)은 현재 경로를 그대로 보내 확인 창을 건너뛸 수 있습니다. 서버는 보낸 경로가 지금 값과 같은지만 검사합니다.
+- **설정만 저장**은 그 폴더의 `alarms.json`만 바꾸고 예약에는 영향이 없으므로 막지 않습니다(배너는 그대로 보임). 재생 테스트도 그 폴더의 `jazz.sh`로 실행될 뿐 예약은 바꾸지 않습니다.
+- 브라우저 방식과 데스크톱 앱은 같은 서버를 쓰므로 둘 다 이 확인을 거칩니다. 실제 알람을 바꿀 때는 `~/scripts`에서 연 화면을 쓰세요.
 
 ### 4. `jazz.sh` 직접 실행 (선택)
 
@@ -113,15 +155,18 @@ python3 jazz_settings.py
 | [`jazz_settings.py`](jazz_settings.py) | `127.0.0.1:8765` 로컬 설정 서버(Python 표준 라이브러리). 입력 검증 → 저장/적용 → launchd·pmset 등록. |
 | [`jazz_settings.html`](jazz_settings.html) | 설정 화면(Vanilla JS). 서버 API만 호출하며, 서버가 실행마다 바뀌는 토큰을 넣어 전달합니다. |
 | [`jazz_settings.command`](jazz_settings.command) | 더블클릭 실행기. 레포 폴더로 이동해 `/usr/bin/python3 jazz_settings.py`를 실행합니다. |
+| [`jazz_app.py`](jazz_app.py) | (선택) 데스크톱 앱 진입점. 같은 설정 서버를 띄우거나 재사용하고 pywebview 창에 표시합니다. |
+| [`jazz_app.command`](jazz_app.command) | (선택) 앱 더블클릭 실행기. 레포 폴더의 `.venv/bin/python jazz_app.py`를 실행합니다. |
+| [`requirements-app.txt`](requirements-app.txt) | 데스크톱 앱 전용 의존성(pywebview). 브라우저 방식에는 필요 없습니다. |
 | [`alarms.example.json`](alarms.example.json) | `alarms.json` 형식 예시(아침 알람 + 자정을 넘기는 수면 알람). 서버가 자동으로 읽지는 않으며, `alarms.json`이 없으면 서버는 아침 알람 하나만 있는 기본값을 보여 줍니다. 예시로 시작하려면 `cp alarms.example.json alarms.json` 후 설정 화면을 여세요. |
-| [`tests/`](tests/) | `test_jazz.sh`(jazz.sh 시나리오), `test_settings.py`(설정 서버 단위·통합), `fakebin/`(가짜 `osascript`·`date`·`sleep`·`caffeinate`) |
+| [`tests/`](tests/) | `test_jazz.sh`(jazz.sh 시나리오), `test_settings.py`(설정 서버 단위·통합), `test_app.py`(앱 진입점, pywebview 없이 가짜 창으로), `fakebin/`(가짜 `osascript`·`date`·`sleep`·`caffeinate`) |
 | [`docs/`](docs/) | 단계별 기록(`01`~`04`), [아키텍처](docs/architecture.md), [AI 협업](docs/ai-collaboration.md), [검수 원문](docs/review/), [로그 근거](docs/evidence/log-excerpts.md), 스크린샷(`images/`) |
 | [`release-notes/`](release-notes/) | 버전별 릴리스 노트 `v0.1.md` ~ `v3.2.md`, 그리고 태그·GitHub 릴리스를 만드는 `create-releases.sh`(관리자용, `gh` 로그인 필요, 원본 레포 대상) |
 | [`.github/workflows/test.yml`](.github/workflows/test.yml) | push·PR마다 Ubuntu와 macOS에서 테스트와 문법 검사 실행 |
 
 ### 실행하면 생기는 파일
 
-`alarms.json`, `alarms/`, `state/`, `jazz.log*`는 `.gitignore`에 들어 있습니다. 단, `alarms.json.broken-*`와 `launchagent_backup_*.plist`는 무시 목록에 없어 `git status`에 새 파일로 보이니 커밋하지 않도록 주의하세요.
+`alarms.json`, `alarms/`, `state/`, `jazz.log*`, `.venv/`는 `.gitignore`에 들어 있습니다. 단, `alarms.json.broken-*`와 `launchagent_backup_*.plist`는 무시 목록에 없어 `git status`에 새 파일로 보이니 커밋하지 않도록 주의하세요.
 
 | 경로 | 설명 |
 |---|---|
@@ -158,11 +203,13 @@ macOS나 Brave가 없어도 돌아갑니다. `tests/fakebin/`의 가짜 명령�
 
 ```bash
 bash tests/test_jazz.sh                        # jazz.sh 시나리오 14개 (검사 32개)
-python3 -m unittest -v tests/test_settings.py  # 설정 서버 단위·통합 테스트 37개
-bash -n jazz.sh && python3 -m py_compile jazz_settings.py   # 문법 검사 (CI와 동일)
+python3 -m unittest -v tests/test_settings.py  # 설정 서버 단위·통합 테스트 52개 (복사본 적용 확인 포함)
+python3 -m unittest -v tests/test_app.py       # 데스크톱 앱 진입점 19개 (가짜 창으로. pywebview가 없으면 실제 API 확인 3개는 건너뜀)
+bash -n jazz.sh && python3 -m py_compile jazz_settings.py jazz_app.py && bash -n jazz_app.command   # 문법 검사 (CI와 동일)
 ```
 
 - `test_jazz.sh`는 마지막에 `결과: 32 통과, 0 실패`처럼 요약을 출력합니다.
+- `test_app.py`는 실제 창을 띄우지 않습니다. 빈 포트에서 서버 시작·창 닫으면 정리, 이미 떠 있는 설정 서버 재사용, 다른 프로그램이 포트를 쓸 때 종료, pywebview 미설치 안내, 저장 안 한 변경이 있을 때 닫기 확인(닫기 처리기가 메인 스레드에서 JS를 부르지 않는지 포함)을 확인합니다. `.venv`로 실행하면 실제 pywebview API와 맞는지도 확인합니다. 실제 창 표시는 수동으로 확인해야 합니다.
 - CI는 `/bin/bash`로 실행하므로 macOS 러너에서는 **bash 3.2**로 돕니다. 한글 URL 인코딩 버그([#7](https://github.com/annkim7/autoplay-music/issues/7))는 bash 3.2에서만 재현되기 때문입니다. 로컬 Mac에서도 `/bin/bash tests/test_jazz.sh`로 같은 조건을 만들 수 있습니다.
 - v3.0 시점의 테스트(시나리오 검사 21개 + 단위·통합 25개)를 v2.1 코드에 돌리면 18개가 실패했습니다. 테스트가 실제 버그를 잡는다는 확인입니다([v3.0 노트](release-notes/v3.0.md)).
 - 가짜 명령으로 확인할 수 없는 실제 Brave, launchd, pmset 동작은 [#15 실기기 검증 체크리스트](https://github.com/annkim7/autoplay-music/issues/15)로 확인했습니다(9개 항목 완료, 2026-11-25). 검증 중 나온 수정 2건은 v3.2에 반영했습니다.
