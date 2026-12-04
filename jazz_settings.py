@@ -448,17 +448,29 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.js({"ok": True, "messages": ["종료 테스트 실행 — 재생 테스트로 연 탭을 닫습니다"]})
         self.fail(404, "not found")
 
+# ---------- 서버 시작 (브라우저 실행과 데스크톱 앱 jazz_app.py 가 함께 씀) ----------
+class PortBusy(Exception): pass
+
+def server_url(): return f"http://{HOST}:{PORT}"
+
+def is_running(url):
+    """url 에 이 설정 서버가 떠 있는지 (/api/ping)"""
+    try: return json.loads(urllib.request.urlopen(url + "/api/ping", timeout=2).read()).get("app") == "jazz_settings"
+    except Exception: return False
+
+def open_server():
+    """새 서버를 만들어 반환. 이미 이 설정 서버가 떠 있으면 None. 다른 프로그램이 포트를 쓰면 PortBusy"""
+    try: return http.server.ThreadingHTTPServer((HOST, PORT), H)
+    except OSError:
+        if is_running(server_url()): return None
+        raise PortBusy(f"포트 {PORT} 를 다른 프로그램이 쓰고 있습니다. 그 프로그램을 끄고 다시 실행하세요.")
+
 if __name__ == "__main__":
     if sys.platform != "darwin": print("macOS 전용입니다."); sys.exit(1)
-    url = f"http://{HOST}:{PORT}"
-    try: srv = http.server.ThreadingHTTPServer((HOST, PORT), H)
-    except OSError:
-        try:
-            ok = json.loads(urllib.request.urlopen(url + "/api/ping", timeout=2).read()).get("app") == "jazz_settings"
-        except Exception: ok = False
-        if ok: print(f"이미 실행 중입니다 → {url}"); webbrowser.open(url)
-        else: print(f"포트 {PORT} 를 다른 프로그램이 쓰고 있습니다. 그 프로그램을 끄고 다시 실행하세요.")
-        sys.exit(0 if ok else 1)
+    url = server_url()
+    try: srv = open_server()
+    except PortBusy as e: print(e); sys.exit(1)
+    if srv is None: print(f"이미 실행 중입니다 → {url}"); webbrowser.open(url); sys.exit(0)
     print(f"재즈 알람 설정: {url}")
     print("이 창을 닫거나 Ctrl+C 를 누르면 설정 서버가 꺼집니다. (알람 자체는 서버 없이도 동작합니다)")
     threading.Timer(0.5, lambda: webbrowser.open(url)).start()

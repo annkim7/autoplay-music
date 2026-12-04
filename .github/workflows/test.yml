@@ -15,5 +15,7 @@ jobs:
         run: /bin/bash tests/test_jazz.sh
       - name: 설정 서버 테스트
         run: python3 -m unittest -v tests/test_settings.py
+      - name: 데스크톱 앱 진입점 테스트 (pywebview 없이 모킹)
+        run: python3 -m unittest -v tests/test_app.py
       - name: 문법 검사
-        run: /bin/bash -n jazz.sh && python3 -m py_compile jazz_settings.py
+        run: /bin/bash -n jazz.sh && python3 -m py_compile jazz_settings.py jazz_app.py && /bin/bash -n jazz_app.command

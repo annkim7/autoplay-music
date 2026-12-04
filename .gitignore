@@ -5,3 +5,5 @@ __pycache__/
 alarms.json
 alarms/
 state/
+# 데스크톱 앱용 가상환경
+.venv/

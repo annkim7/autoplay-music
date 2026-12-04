@@ -18,10 +18,10 @@
 | | |
 |---|---|
 | **문제** | 아침마다 직접 음악을 트는 일을 자동화하고 싶었음. 이후 저녁 수면용 알람, 설정 화면 요구가 추가됨 |
-| **기술** | Bash(macOS 3.2 호환), AppleScript, launchd, pmset, Python 표준 라이브러리 HTTP 서버, Vanilla JS |
+| **기술** | Bash(macOS 3.2 호환), AppleScript, launchd, pmset, Python 표준 라이브러리 HTTP 서버, Vanilla JS, (선택) pywebview 데스크톱 창 |
 | **기간** | 2026-11-01 파일럿 → 11-24 v3 (실사용 23일분 로그 기반) |
 | **역할 분담** | 나: 요구사항·판단·실기기 테스트·리뷰 조율 / Claude: 구현·문서 / 검수 AI: 독립 리뷰 ([자세히](docs/ai-collaboration.md)) |
-| **테스트** | `jazz.sh` 시나리오 14개(검사 32개) + 설정 서버 단위·통합 테스트 37개. CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
+| **테스트** | `jazz.sh` 시나리오 14개(검사 32개) + 설정 서버 단위·통합 테스트 37개 + 데스크톱 앱 진입점 테스트 7개. CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
 
 ---
 
@@ -31,7 +31,7 @@
 
 - **macOS** — 설정 서버는 macOS가 아니면 "macOS 전용입니다."를 출력하고 종료합니다.
 - **Brave Browser** — 메뉴에서 **보기 > 개발자 > Apple Events의 자바스크립트 허용**을 켭니다. `jazz.sh`가 AppleScript로 탭 안에서 JavaScript를 실행하기 때문입니다.
-- **`/usr/bin/python3`** — `jazz_settings.command`가 이 경로의 python3를 사용합니다. 없으면 `xcode-select --install`로 설치합니다. 표준 라이브러리만 쓰므로 `pip install`은 필요 없습니다.
+- **`/usr/bin/python3`** — `jazz_settings.command`가 이 경로의 python3를 사용합니다. 없으면 `xcode-select --install`로 설치합니다. 표준 라이브러리만 쓰므로 `pip install`은 필요 없습니다. (선택 기능인 [데스크톱 앱 창](#데스크톱-앱-창으로-열기-선택)만 가상환경과 pywebview가 필요합니다.)
 - **자동화(Automation) 권한** — `jazz.sh`는 AppleScript(`osascript`)로 Brave를 제어합니다. 처음 Mac에서 실행하면 macOS가 Brave 제어를 허용할지 묻거나 막는 경우가 많습니다. 재생이 안 되거나 `jazz.log`에 `탭 만들기 실패: …`가 보이면 **시스템 설정 > 개인정보 보호 및 보안 > 자동화**에서 Brave 제어를 요청한 앱(터미널, python3, bash 등)에 Brave가 허용되어 있는지 확인하세요.
 
 ### 받기
@@ -61,6 +61,32 @@ python3 jazz_settings.py
 - 브라우저에 `http://127.0.0.1:8765` 설정 화면이 열립니다.
 - 이미 실행 중이면 새로 띄우지 않고 기존 화면만 엽니다. 포트 8765를 다른 프로그램이 쓰고 있으면 안내 문구를 출력하고 종료합니다.
 - 터미널 창을 닫거나 `Ctrl+C`를 누르면 **설정 서버만** 꺼집니다. 이미 적용한 알람은 launchd가 실행하므로 서버 없이도 울립니다.
+
+#### 데스크톱 앱 창으로 열기 (선택)
+
+브라우저 탭 대신 별도의 Mac 앱 창([pywebview](https://pywebview.flowrl.com/))에 같은 설정 화면을 띄울 수 있습니다. 화면과 기능(조회·저장·적용·재생/종료 테스트)은 브라우저 방식과 같습니다.
+
+처음 한 번, 레포 폴더에서 가상환경을 만들고 pywebview를 설치합니다.
+
+```bash
+python3 -m venv .venv                          # Homebrew Python 3.13에서 확인
+.venv/bin/pip install -r requirements-app.txt  # pywebview (+ macOS용 pyobjc)
+```
+
+그다음부터는 이렇게 실행합니다.
+
+```bash
+./jazz_app.command             # Finder에서 더블클릭해도 됩니다
+# 또는
+.venv/bin/python jazz_app.py
+```
+
+- 앱은 `jazz_settings.py`의 설정 서버를 백그라운드 스레드에서 띄우고, 앱 창에 `http://127.0.0.1:8765`를 불러옵니다. 토큰·Host 검사도 브라우저 방식과 같습니다.
+- 설정 서버가 이미 떠 있으면(예: 브라우저 방식으로 연 상태) 새로 띄우지 않고 그 서버를 창에 표시합니다. 이때 창을 닫아도 그 서버는 꺼지지 않습니다.
+- 포트 8765를 다른 프로그램이 쓰고 있으면 브라우저 방식과 같은 안내 문구를 출력하고 종료합니다.
+- 창을 닫으면 **앱이 직접 띄운 설정 서버만** 꺼집니다. 이미 적용한 알람은 launchd가 계속 실행합니다.
+- 지원 Python: 앱 창은 `.venv`의 Python(Homebrew Python 3.13 + pywebview 6.2.1에서 확인)을 씁니다. 기본 `/usr/bin/python3`(3.9)에는 pywebview가 없고, 그 위에 설치하는 경우는 확인하지 않았습니다. `.venv`가 없으면 `jazz_app.command`가 설치 방법을 안내하고 종료합니다.
+- `.app` 번들이 아니라서 Dock에는 Python 아이콘으로 보이고, 실행한 터미널 창도 함께 열립니다.
 
 ### 2. 알람 편집
 
@@ -113,15 +139,18 @@ python3 jazz_settings.py
 | [`jazz_settings.py`](jazz_settings.py) | `127.0.0.1:8765` 로컬 설정 서버(Python 표준 라이브러리). 입력 검증 → 저장/적용 → launchd·pmset 등록. |
 | [`jazz_settings.html`](jazz_settings.html) | 설정 화면(Vanilla JS). 서버 API만 호출하며, 서버가 실행마다 바뀌는 토큰을 넣어 전달합니다. |
 | [`jazz_settings.command`](jazz_settings.command) | 더블클릭 실행기. 레포 폴더로 이동해 `/usr/bin/python3 jazz_settings.py`를 실행합니다. |
+| [`jazz_app.py`](jazz_app.py) | (선택) 데스크톱 앱 진입점. 같은 설정 서버를 띄우거나 재사용하고 pywebview 창에 표시합니다. |
+| [`jazz_app.command`](jazz_app.command) | (선택) 앱 더블클릭 실행기. 레포 폴더의 `.venv/bin/python jazz_app.py`를 실행합니다. |
+| [`requirements-app.txt`](requirements-app.txt) | 데스크톱 앱 전용 의존성(pywebview). 브라우저 방식에는 필요 없습니다. |
 | [`alarms.example.json`](alarms.example.json) | `alarms.json` 형식 예시(아침 알람 + 자정을 넘기는 수면 알람). 서버가 자동으로 읽지는 않으며, `alarms.json`이 없으면 서버는 아침 알람 하나만 있는 기본값을 보여 줍니다. 예시로 시작하려면 `cp alarms.example.json alarms.json` 후 설정 화면을 여세요. |
-| [`tests/`](tests/) | `test_jazz.sh`(jazz.sh 시나리오), `test_settings.py`(설정 서버 단위·통합), `fakebin/`(가짜 `osascript`·`date`·`sleep`·`caffeinate`) |
+| [`tests/`](tests/) | `test_jazz.sh`(jazz.sh 시나리오), `test_settings.py`(설정 서버 단위·통합), `test_app.py`(앱 진입점, pywebview 없이 가짜 창으로), `fakebin/`(가짜 `osascript`·`date`·`sleep`·`caffeinate`) |
 | [`docs/`](docs/) | 단계별 기록(`01`~`04`), [아키텍처](docs/architecture.md), [AI 협업](docs/ai-collaboration.md), [검수 원문](docs/review/), [로그 근거](docs/evidence/log-excerpts.md), 스크린샷(`images/`) |
 | [`release-notes/`](release-notes/) | 버전별 릴리스 노트 `v0.1.md` ~ `v3.2.md`, 그리고 태그·GitHub 릴리스를 만드는 `create-releases.sh`(관리자용, `gh` 로그인 필요, 원본 레포 대상) |
 | [`.github/workflows/test.yml`](.github/workflows/test.yml) | push·PR마다 Ubuntu와 macOS에서 테스트와 문법 검사 실행 |
 
 ### 실행하면 생기는 파일
 
-`alarms.json`, `alarms/`, `state/`, `jazz.log*`는 `.gitignore`에 들어 있습니다. 단, `alarms.json.broken-*`와 `launchagent_backup_*.plist`는 무시 목록에 없어 `git status`에 새 파일로 보이니 커밋하지 않도록 주의하세요.
+`alarms.json`, `alarms/`, `state/`, `jazz.log*`, `.venv/`는 `.gitignore`에 들어 있습니다. 단, `alarms.json.broken-*`와 `launchagent_backup_*.plist`는 무시 목록에 없어 `git status`에 새 파일로 보이니 커밋하지 않도록 주의하세요.
 
 | 경로 | 설명 |
 |---|---|
@@ -159,10 +188,12 @@ macOS나 Brave가 없어도 돌아갑니다. `tests/fakebin/`의 가짜 명령�
 ```bash
 bash tests/test_jazz.sh                        # jazz.sh 시나리오 14개 (검사 32개)
 python3 -m unittest -v tests/test_settings.py  # 설정 서버 단위·통합 테스트 37개
-bash -n jazz.sh && python3 -m py_compile jazz_settings.py   # 문법 검사 (CI와 동일)
+python3 -m unittest -v tests/test_app.py       # 데스크톱 앱 진입점 7개 (pywebview 없이 가짜 창으로)
+bash -n jazz.sh && python3 -m py_compile jazz_settings.py jazz_app.py   # 문법 검사 (CI와 동일)
 ```
 
 - `test_jazz.sh`는 마지막에 `결과: 32 통과, 0 실패`처럼 요약을 출력합니다.
+- `test_app.py`는 실제 창을 띄우지 않습니다. 빈 포트에서 서버 시작·창 닫으면 정리, 이미 떠 있는 설정 서버 재사용, 다른 프로그램이 포트를 쓸 때 종료, pywebview 미설치 안내를 확인합니다. 실제 창 표시는 수동으로 확인해야 합니다.
 - CI는 `/bin/bash`로 실행하므로 macOS 러너에서는 **bash 3.2**로 돕니다. 한글 URL 인코딩 버그([#7](https://github.com/annkim7/autoplay-music/issues/7))는 bash 3.2에서만 재현되기 때문입니다. 로컬 Mac에서도 `/bin/bash tests/test_jazz.sh`로 같은 조건을 만들 수 있습니다.
 - v3.0 시점의 테스트(시나리오 검사 21개 + 단위·통합 25개)를 v2.1 코드에 돌리면 18개가 실패했습니다. 테스트가 실제 버그를 잡는다는 확인입니다([v3.0 노트](release-notes/v3.0.md)).
 - 가짜 명령으로 확인할 수 없는 실제 Brave, launchd, pmset 동작은 [#15 실기기 검증 체크리스트](https://github.com/annkim7/autoplay-music/issues/15)로 확인했습니다(9개 항목 완료, 2026-11-25). 검증 중 나온 수정 2건은 v3.2에 반영했습니다.
