@@ -180,10 +180,11 @@ def scan_agents():
 
 # ---------- 실제 설치 위치 확인 (복사본에서 적용해 실제 예약을 덮어쓰는 일 방지, #24 후속) ----------
 def live_dirs():
-    """지금 com.<user>.jazz.* 예약이 실행하는 jazz.sh 의 폴더들 (정렬). 그런 예약이 없으면 설치 위치 ~/scripts"""
+    """지금 LaunchAgent 가 실행하는 jazz.sh 의 폴더들 (정렬). 그런 예약이 없으면 설치 위치 ~/scripts
+    com.<user>.jazz.* 뿐 아니라 예전 라벨(com.user.jazz 등)도 이름이 jazz.sh 인 파일을 실행하면 포함한다.
+    (관계없는 jazz.sh 가 잡히면 확인을 한 번 더 묻는 쪽으로만 틀림)"""
     dirs = set()
     for p, pl in scan_agents():
-        if not str(pl.get("Label", "")).startswith(PREFIX): continue
         args = pl.get("ProgramArguments")
         args = [str(x) for x in args] if isinstance(args, list) else []
         if "Program" in pl: args.append(str(pl["Program"]))
@@ -203,7 +204,8 @@ def copy_apply_message(loc):
             f"  이 폴더: {loc['base']}\n"
             f"  지금 알람 예약이 실행하는 폴더: {', '.join(loc['live'])}\n"
             "“저장하고 적용”하면 실제 알람 예약(launchd)과 Mac 깨우기(pmset)가 이 폴더의 설정과 jazz.sh 로 바뀌고, "
-            "이 폴더의 설정에 없는 알람 예약은 삭제됩니다.")
+            "이 폴더의 설정에 없는 알람 예약은 삭제됩니다. "
+            "단, 다른 폴더의 jazz.sh 를 실행하는 예전 이름의 예약(com.user.jazz 등)은 지우지 않으므로 함께 울릴 수 있습니다.")
 
 def location_notice():
     """터미널 안내문 (실제 위치면 빈 문자열)"""
@@ -469,16 +471,17 @@ class H(http.server.BaseHTTPRequestHandler):
                 except ApplyError as e:
                     return self.js({"ok": False, "errors": msgs + e.msgs,
                                     "data": {**clean, "dirty": True, "pmset_pending": pmset_pending(read_applied()),
-                                             "launchd_broken": get_broken()}}, 500)
+                                             "launchd_broken": get_broken(), "location": location()}}, 500)
                 msgs[0] = "설정 저장"; msgs += more
                 if pm_warn:
                     return self.js({"ok": False, "partial": True, "errors": msgs + [pm_warn],
-                                    "data": {**clean, "dirty": False, "pmset_pending": True, "launchd_broken": get_broken()}})
+                                    "data": {**clean, "dirty": False, "pmset_pending": True, "launchd_broken": get_broken(),
+                                             "location": location()}})
             else:
                 msgs.append("아직 예약에는 반영되지 않았습니다 — “저장하고 적용”을 누르세요.")
             return self.js({"ok": True, "messages": msgs, "data": {**clean, "dirty": self.path == "/api/save",
                                                                    "pmset_pending": pmset_pending(read_applied()),
-                                                                   "launchd_broken": get_broken()}})
+                                                                   "launchd_broken": get_broken(), "location": location()}})
         if self.path == "/api/test":
             errs = []
             a = validate_alarm(data.get("alarm"), 1, set(), errs)

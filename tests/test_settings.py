@@ -1,5 +1,5 @@
 """jazz_settings.py 단위·통합 테스트 (macOS 명령은 가짜로 대체). 실행: python3 -m unittest -v tests/test_settings.py"""
-import http.server, json, os, plistlib, sys, tempfile, threading, unittest, unittest.mock, urllib.error, urllib.request
+import http.server, json, os, re, plistlib, sys, tempfile, threading, unittest, unittest.mock, urllib.error, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -12,6 +12,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(); t = Path(self.tmp.name)
         for name, path in {"BASE": t, "DATA": t / "alarms.json", "CONF_DIR": t / "alarms", "STATE_DIR": t / "state",
                            "APPLIED": t / "state/applied.json", "PMSET_STATE": t / "state/pmset_applied.txt",
+                           "LAUNCHD_BROKEN": t / "state/launchd_broken.json",   # 레포 폴더 state/ 에 쓰지 않게
                            "SCRIPT": t / "jazz.sh", "LOG": t / "jazz.log", "AGENTS": t / "LaunchAgents",
                            "LIVE_DEFAULT": t}.items():                     # 예약이 없을 때 이 임시 폴더를 실제 위치로
             setattr(j, name, path)
@@ -368,8 +369,16 @@ class TestLocation(Base):
         loc = j.location()
         self.assertFalse(loc["is_live"]); self.assertEqual(loc["live"], sorted([self.base, self.live]))
 
-    def test_other_labels_ignored(self):                                  # 접두사가 다른 예약은 실제 위치 판단에 안 씀
-        write_agent("com.other.jazz", self.other / "jazz.sh")
+    def test_legacy_label_counts(self):                                   # 리뷰 2: 예전 라벨(com.user.jazz)도 jazz.sh 를 실행하면 포함
+        write_agent("com.user.jazz", self.other / "jazz.sh")              # 예전 예약만 있음 → 기본값이 아니라 그 폴더
+        self.assertEqual(j.location()["live"], [self.live]); self.assertFalse(j.location()["is_live"])
+
+    def test_legacy_and_prefix_here_is_live(self):
+        write_agent("com.user.jazz", j.SCRIPT); write_agent(f"{j.PREFIX}morning.start", j.SCRIPT)
+        self.assertTrue(j.location()["is_live"])
+
+    def test_non_jazz_agents_ignored(self):
+        write_agent("com.other.tool", self.other / "other.sh")
         self.assertTrue(j.location()["is_live"])
 
     def test_notice(self):
@@ -425,11 +434,13 @@ class TestCopyApplyHTTP(Base):
         self.assertTrue((j.CONF_DIR / "sleep.conf").exists())
         self.assertTrue(any(a[0] == "bootstrap" for a in self.launchctl_calls))   # 가짜 launchctl
         self.assertTrue(j.location()["is_live"])                                   # 이제 예약은 이 폴더를 가리킴
+        self.assertIs(r["data"]["location"]["is_live"], True)                     # 리뷰 1: 화면 배너가 바로 꺼지도록
 
     def test_save_is_allowed_from_copy(self):                             # 초안만 저장 → 예약 영향 없음
         code, r = self.req("/api/save", {"alarms": [self.alarm()]})
         self.assertEqual(code, 200, r); self.assertEqual(self.launchctl_calls, [])
         self.assertEqual(self.agent.read_bytes(), self.agent_bytes)
+        self.assertIs(r["data"]["location"]["is_live"], False)                    # 저장 후에도 배너 유지
 
     def test_config_and_ping_report_location(self):
         with urllib.request.urlopen(f"http://{j.HOST}:{self.port}/api/config") as resp:
@@ -450,6 +461,8 @@ class TestHtmlConfirm(unittest.TestCase):
         for s in ["needs_confirm", "confirm(", "confirm_copy: { base: loc.base, live: loc.live }", 'id="locBanner"',
                   "showLocation(d.location)", "적용 취소"]:
             self.assertIn(s, html)
+        body = re.search(r"function applyData\(d\) \{(.*?)\n\}", html, re.S).group(1)
+        self.assertIn("showLocation(d.location)", body)                    # 리뷰 1: 적용·저장 응답으로도 배너 갱신
 
 
 if __name__ == "__main__":
