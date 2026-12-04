@@ -18,7 +18,7 @@ RELEASES=(
 "v3.0|297f3f346ebedbd703e44ecf4cfd50e10bc6ec2b|v3.0 외부 검수 반영"
 "v3.1|b93d08544414ad3716316d0b84bf37d28b0bed71|v3.1 2·3차 검수 반영 — 적용 롤백"
 "v3.2|64f6d9d4dff8e05fe9ae267c59b3662ef7d87405|v3.2 실기기 검증에서 나온 수정"
-"v4.0|SHA_PLACEHOLDER|v4.0 pywebview 데스크톱 앱 창 + 복사본 적용 경고"
+"v4.0|c79691b0879ba3cbcf1db463cd91252931046d53|v4.0 pywebview 데스크톱 앱 창 + 복사본 적용 경고"
 )
 
 for r in "${RELEASES[@]}"; do
