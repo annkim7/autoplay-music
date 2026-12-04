@@ -12,7 +12,8 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(); t = Path(self.tmp.name)
         for name, path in {"BASE": t, "DATA": t / "alarms.json", "CONF_DIR": t / "alarms", "STATE_DIR": t / "state",
                            "APPLIED": t / "state/applied.json", "PMSET_STATE": t / "state/pmset_applied.txt",
-                           "SCRIPT": t / "jazz.sh", "LOG": t / "jazz.log", "AGENTS": t / "LaunchAgents"}.items():
+                           "SCRIPT": t / "jazz.sh", "LOG": t / "jazz.log", "AGENTS": t / "LaunchAgents",
+                           "LIVE_DEFAULT": t}.items():                     # 예약이 없을 때 이 임시 폴더를 실제 위치로
             setattr(j, name, path)
         j.SCRIPT.write_text("#!/bin/bash\n")
         self.launchctl_calls = []
@@ -326,6 +327,129 @@ class TestHTTP(Base):
         self.assertTrue((j.CONF_DIR / "sleep.conf").exists())
         with urllib.request.urlopen(f"http://{j.HOST}:{self.port}/api/config") as resp:
             self.assertFalse(json.loads(resp.read())["dirty"])
+
+
+def write_agent(label, script, prog_key="ProgramArguments"):
+    j.AGENTS.mkdir(exist_ok=True)
+    pl = {"Label": label, prog_key: ["/bin/bash", str(script), "start", "x"] if prog_key == "ProgramArguments" else str(script)}
+    (j.AGENTS / f"{label}.plist").write_bytes(plistlib.dumps(pl))
+
+
+def location_fixture(t):
+    t.other = Path(t.tmp.name) / "live"; t.other.mkdir()                 # 실제 설치 위치 역할 (~/scripts)
+    t.base = str(j.BASE.resolve()); t.live = str(t.other.resolve())
+
+
+class TestLocation(Base):
+    """#24 후속: 복사본 폴더(worktree 등)에서 적용해 실제 예약을 덮어쓰지 않도록"""
+    def setUp(self):
+        super().setUp()
+        location_fixture(self)
+
+    def test_no_agents_falls_back_to_default(self):
+        self.assertEqual(j.live_dirs(), [self.base]); self.assertTrue(j.location()["is_live"])
+        j.LIVE_DEFAULT = self.other
+        self.assertEqual(j.location(), {"base": self.base, "live": [self.live], "is_live": False})
+
+    def test_agents_point_here(self):
+        j.LIVE_DEFAULT = self.other                                        # 예약이 있으면 기본값은 보지 않음
+        write_agent(f"{j.PREFIX}morning.start", j.SCRIPT)
+        self.assertTrue(j.location()["is_live"])
+
+    def test_agents_point_elsewhere(self):
+        write_agent(f"{j.PREFIX}morning.start", self.other / "jazz.sh")
+        write_agent(f"{j.PREFIX}sleep.start", self.other / "jazz.sh", prog_key="Program")
+        loc = j.location()
+        self.assertFalse(loc["is_live"]); self.assertEqual(loc["live"], [self.live])
+
+    def test_mixed_is_not_live(self):                                     # 오늘처럼 일부만 덮어쓴 상태
+        write_agent(f"{j.PREFIX}morning.start", j.SCRIPT)
+        write_agent(f"{j.PREFIX}sleep.start", self.other / "jazz.sh")
+        loc = j.location()
+        self.assertFalse(loc["is_live"]); self.assertEqual(loc["live"], sorted([self.base, self.live]))
+
+    def test_other_labels_ignored(self):                                  # 접두사가 다른 예약은 실제 위치 판단에 안 씀
+        write_agent("com.other.jazz", self.other / "jazz.sh")
+        self.assertTrue(j.location()["is_live"])
+
+    def test_notice(self):
+        self.assertEqual(j.location_notice(), "")
+        write_agent(f"{j.PREFIX}morning.start", self.other / "jazz.sh")
+        n = j.location_notice()
+        self.assertIn(self.base, n); self.assertIn(self.live, n)
+
+
+class TestCopyApplyHTTP(Base):
+    """복사본에서 /api/apply: 확인 없으면 409 이고 아무것도 바꾸지 않음 (브라우저·앱 공통 서버)"""
+    def setUp(self):
+        super().setUp()
+        location_fixture(self)
+        self.html_orig = j.HTML; j.HTML = j.BASE / "page.html"; j.HTML.write_text("token=__TOKEN__")
+        self.srv = http.server.ThreadingHTTPServer((j.HOST, 0), j.H)
+        self.port = self.srv.server_address[1]; j.PORT = self.port
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.agent = j.AGENTS / f"{j.PREFIX}morning.start.plist"
+        write_agent(f"{j.PREFIX}morning.start", self.other / "jazz.sh")  # 실제 예약은 다른 폴더의 jazz.sh
+        self.agent_bytes = self.agent.read_bytes()
+        j.atomic_write(j.DATA, '{"alarms": []}\n'); self.data_before = j.DATA.read_text()
+        self.sched = "Repeating power events:\n  wakepoweron at 7:55AM every day\n"
+
+    def tearDown(self):
+        self.srv.shutdown(); self.srv.server_close(); j.HTML = self.html_orig; super().tearDown()
+
+    req = TestHTTP.req
+
+    def assert_untouched(self):
+        self.assertEqual(self.launchctl_calls, []); self.assertEqual(self.admin_cmds, [])
+        self.assertEqual(j.DATA.read_text(), self.data_before)
+        self.assertFalse(j.CONF_DIR.exists() and list(j.CONF_DIR.glob("*.conf")))
+        self.assertEqual(self.agent.read_bytes(), self.agent_bytes); self.assertFalse(j.APPLIED.exists())
+
+    def test_apply_without_confirm_is_blocked(self):
+        code, r = self.req("/api/apply", {"alarms": [self.alarm(wake=True)]})
+        self.assertEqual(code, 409); self.assertTrue(r["needs_confirm"]); self.assertFalse(r["ok"])
+        self.assertEqual(r["location"], {"base": self.base, "live": [self.live], "is_live": False})
+        self.assertIn(self.base, r["errors"][0]); self.assertIn(self.live, r["errors"][0])
+        self.assert_untouched()
+
+    def test_wrong_or_stale_confirm_is_blocked(self):
+        for c in ["yes", True, {"base": self.base}, {"base": "/elsewhere", "live": [self.live]},
+                  {"base": self.base, "live": [self.base]}]:               # 화면이 본 live 와 지금 live 가 다르면 다시 확인
+            code, r = self.req("/api/apply", {"alarms": [self.alarm()], "confirm_copy": c})
+            self.assertEqual(code, 409, c); self.assertTrue(r["needs_confirm"])
+        self.assert_untouched()
+
+    def test_confirmed_apply_proceeds(self):
+        code, r = self.req("/api/apply", {"alarms": [self.alarm()], "confirm_copy": {"base": self.base, "live": [self.live]}})
+        self.assertEqual(code, 200, r); self.assertTrue(r["ok"])
+        self.assertTrue((j.CONF_DIR / "sleep.conf").exists())
+        self.assertTrue(any(a[0] == "bootstrap" for a in self.launchctl_calls))   # 가짜 launchctl
+        self.assertTrue(j.location()["is_live"])                                   # 이제 예약은 이 폴더를 가리킴
+
+    def test_save_is_allowed_from_copy(self):                             # 초안만 저장 → 예약 영향 없음
+        code, r = self.req("/api/save", {"alarms": [self.alarm()]})
+        self.assertEqual(code, 200, r); self.assertEqual(self.launchctl_calls, [])
+        self.assertEqual(self.agent.read_bytes(), self.agent_bytes)
+
+    def test_config_and_ping_report_location(self):
+        with urllib.request.urlopen(f"http://{j.HOST}:{self.port}/api/config") as resp:
+            self.assertEqual(json.loads(resp.read())["location"]["is_live"], False)
+        with urllib.request.urlopen(f"http://{j.HOST}:{self.port}/api/ping") as resp:
+            self.assertEqual(json.loads(resp.read())["base"], self.base)
+
+    def test_live_apply_needs_no_confirm(self):
+        write_agent(f"{j.PREFIX}morning.start", j.SCRIPT)                  # 예약이 이 폴더를 가리키면 그대로 적용
+        code, r = self.req("/api/apply", {"alarms": [self.alarm()]})
+        self.assertEqual(code, 200, r)
+
+
+class TestHtmlConfirm(unittest.TestCase):
+    """화면이 409 needs_confirm 을 확인 창으로 처리하고, 본 base·live 를 그대로 돌려보내는지 (문자열 확인)"""
+    def test_html_handles_needs_confirm(self):
+        html = (ROOT / "jazz_settings.html").read_text(encoding="utf-8")
+        for s in ["needs_confirm", "confirm(", "confirm_copy: { base: loc.base, live: loc.live }", 'id="locBanner"',
+                  "showLocation(d.location)", "적용 취소"]:
+            self.assertIn(s, html)
 
 
 if __name__ == "__main__":

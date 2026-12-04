@@ -97,6 +97,17 @@ class TestApp(unittest.TestCase):
         self.assertIn("이미 실행 중", out)
         self.assertTrue(j.is_running(self.url))                    # 앱이 띄운 서버가 아니므로 끄지 않음
 
+    def test_copy_folder_notice_when_own_server(self):           # #24 후속: 복사본 폴더 경고 (터미널)
+        with unittest.mock.patch.object(j, "location_notice", return_value="⚠ 복사본 경고") as n:
+            code, out = self.run_app(FakeWebview())
+        self.assertEqual(code, 0); n.assert_called_once(); self.assertIn("⚠ 복사본 경고", out)
+
+    def test_no_notice_for_reused_server(self):                  # 재사용한 서버는 다른 폴더일 수 있어 화면 배너에 맡김
+        self.serve(j.H)
+        with unittest.mock.patch.object(j, "location_notice", return_value="⚠ 복사본 경고") as n:
+            code, out = self.run_app(FakeWebview())
+        n.assert_not_called(); self.assertNotIn("복사본", out)
+
     def test_port_used_by_other_program(self):
         self.serve(Other)
         wv = FakeWebview()
@@ -186,6 +197,11 @@ class TestPywebviewContract(unittest.TestCase):
         w = webview.Window("uid", "t", "about:blank")
         self.assertTrue(hasattr(w, "confirm_close"))
         self.assertTrue(hasattr(w.events, "closing") and hasattr(w.events, "closed"))
+
+    def test_js_confirm_supported(self):                         # 복사본 적용 확인 창(confirm)을 앱 창이 띄울 수 있는지
+        import webview.platforms
+        src = (Path(webview.platforms.__file__).parent / "cocoa.py").read_text(encoding="utf-8")
+        self.assertIn("runJavaScriptConfirmPanelWithMessage", src)
 
     def test_guard_with_real_events(self):                     # 실제 Event 의 += / set() 의미 (창은 띄우지 않음)
         import webview

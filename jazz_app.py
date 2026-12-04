@@ -7,6 +7,7 @@ jazz_settings.py 의 설정 서버를 그대로 쓰고, 브라우저 대신 pywe
   - 설정 서버가 이미 떠 있으면 새로 띄우지 않고 그 서버를 창에 표시
   - 포트를 다른 프로그램이 쓰고 있으면 jazz_settings.py 와 같은 안내 후 종료 (종료 코드 1)
   - 창을 닫으면 이 앱이 직접 띄운 서버만 끈다. 적용된 알람은 launchd 가 계속 실행한다.
+  - 복사본 폴더(실제 예약이 쓰는 폴더가 아님)에서 적용하려 하면 서버가 막고 화면에서 확인을 받는다 (jazz_settings.location)
   - 저장 안 한 변경이 있으면 창을 닫을 때 확인 창을 띄운다 (브라우저의 beforeunload 경고 대신, UnsavedGuard)
 """
 import sys, threading
@@ -69,6 +70,7 @@ def run(webview=None):
         threading.Thread(target=srv.serve_forever, daemon=True).start()   # 소켓은 이미 listen 중
         print(f"재즈 알람 설정 (앱 창): {url}")
         print("창을 닫으면 설정 서버도 꺼집니다. (알람 자체는 서버 없이도 동작합니다)")
+        if (notice := j.location_notice()): print(notice)    # 재사용한 서버는 다른 폴더일 수 있어 화면 배너에 맡김
     try:
         win = webview.create_window(TITLE, url, width=860, height=900, min_size=(480, 480), text_select=True,
                                     localization=CLOSE_TEXT)

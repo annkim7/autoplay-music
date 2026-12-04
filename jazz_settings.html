@@ -52,6 +52,7 @@
 <main>
   <h1>🎷 재즈 알람 설정</h1>
   <p class="sub">알람마다 시작·종료 시간과 검색어를 정할 수 있습니다. 바꾼 뒤 “저장하고 적용”을 누르세요.</p>
+  <div class="banner err" id="locBanner"></div>
   <div class="banner err" id="warnBanner"></div>
   <div class="banner err" id="brokenBanner"></div>
   <div class="banner err" id="pmsetBanner">예약은 적용됐지만 Mac 깨우기(pmset)는 아직 적용되지 않았습니다. “저장하고 적용”을 다시 누르고 암호 창에서 승인하세요.</div>
@@ -180,6 +181,12 @@ function showBroken(labels) {
   b.textContent = n ? `예약 복구 실패: ${labels.join(", ")} — 이 예약은 지금 등록되어 있지 않습니다. “저장하고 적용”을 다시 누르세요.` : "";
   b.classList.toggle("show", n > 0);
 }
+function showLocation(loc) {   // 복사본 폴더에서 실행 중이면 처음부터 경고 (서버가 판단)
+  const b = $("locBanner"), copy = !!loc && !loc.is_live;
+  b.textContent = copy ? `⚠ 복사본에서 실행 중: 이 설정 화면의 폴더(${loc.base})는 지금 알람 예약이 실행하는 폴더(${loc.live.join(", ")})가 아닙니다. `
+    + "여기 보이는 알람은 실제 설정과 다를 수 있고, “저장하고 적용”하면 실제 예약이 이 폴더 기준으로 바뀝니다(적용 전에 한 번 더 묻습니다)." : "";
+  b.classList.toggle("show", copy);
+}
 function say(text, cls) { $("msg").textContent = text; $("msg").className = cls || ""; }
 
 async function load() {
@@ -191,6 +198,7 @@ async function load() {
     $("dirtyBanner").classList.toggle("show", !!d.dirty);
     $("pmsetBanner").classList.toggle("show", !!d.pmset_pending);
     showBroken(d.launchd_broken);
+    showLocation(d.location);
     render();
   } catch (e) { say("설정을 불러오지 못했습니다. jazz_settings.command 로 설정 서버를 실행한 뒤 새로고침하세요. (" + e.message + ")", "err"); }
 }
@@ -200,13 +208,23 @@ async function loadStatus() {
     $("log").scrollTop = $("log").scrollHeight;
   } catch { $("pmset").textContent = "설정 서버에 연결할 수 없습니다. jazz_settings.command 를 실행하세요."; }
 }
+async function send(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Token": TOKEN }, body: JSON.stringify(body) });
+  if ((r.headers.get("Content-Type") || "").includes("application/json")) return await r.json();
+  return { ok: false, errors: [r.status === 403 ? "설정 서버가 다시 시작됐습니다. 페이지를 새로고침하세요." : "서버 오류 (HTTP " + r.status + ")"] };
+}
 async function post(path, label, body) {
   const btns = document.querySelectorAll(".btn"); btns.forEach(b => b.disabled = true); say(label + "…");
   try {
-    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Token": TOKEN }, body: JSON.stringify(body || state) });
-    let j = null;
-    if ((r.headers.get("Content-Type") || "").includes("application/json")) j = await r.json();
-    if (!j) say(r.status === 403 ? "설정 서버가 다시 시작됐습니다. 페이지를 새로고침하세요." : "서버 오류 (HTTP " + r.status + ")", "err");
+    let j = await send(path, body || state);
+    if (j && j.needs_confirm) {   // 복사본 폴더에서 적용 → 서버가 아무것도 바꾸지 않고 확인 요청 (409)
+      const loc = j.location; showLocation(loc);
+      if (confirm(j.errors.join("\n") + "\n\n그래도 이 폴더의 설정으로 실제 알람 예약을 바꿀까요?")) {
+        say(label + "…");
+        j = await send(path, { ...(body || state), confirm_copy: { base: loc.base, live: loc.live } });
+      } else j = { ok: false, errors: ["적용 취소 — 실제 알람 예약은 바뀌지 않았습니다."] };
+    }
+    if (!j) say("서버 오류", "err");
     else if (j.ok) {
       say("✓ " + j.messages.join("\n✓ "), "ok");
       if (j.data) applyData(j.data);
