@@ -21,7 +21,7 @@
 | **기술** | Bash(macOS 3.2 호환), AppleScript, launchd, pmset, Python 표준 라이브러리 HTTP 서버, Vanilla JS, (선택) pywebview 데스크톱 창 |
 | **기간** | 2026-11-01 파일럿 → 11-24 v3 (실사용 23일분 로그 기반) |
 | **역할 분담** | 나: 요구사항·판단·실기기 테스트·리뷰 조율 / Claude: 구현·문서 / 검수 AI: 독립 리뷰 ([자세히](docs/ai-collaboration.md)) |
-| **테스트** | `jazz.sh` 시나리오 14개(검사 32개) + 설정 서버 단위·통합 테스트 37개 + 데스크톱 앱 진입점 테스트 7개. CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
+| **테스트** | `jazz.sh` 시나리오 14개(검사 32개) + 설정 서버 단위·통합 테스트 37개 + 데스크톱 앱 진입점 테스트 16개(pywebview 미설치 시 2개 건너뜀). CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
 
 ---
 
@@ -85,6 +85,8 @@ python3 -m venv .venv                          # Homebrew Python 3.13에서 확�
 - 설정 서버가 이미 떠 있으면(예: 브라우저 방식으로 연 상태) 새로 띄우지 않고 그 서버를 창에 표시합니다. 이때 창을 닫아도 그 서버는 꺼지지 않습니다.
 - 포트 8765를 다른 프로그램이 쓰고 있으면 브라우저 방식과 같은 안내 문구를 출력하고 종료합니다.
 - 창을 닫으면 **앱이 직접 띄운 설정 서버만** 꺼집니다. 이미 적용한 알람은 launchd가 계속 실행합니다.
+- 앱은 **한 번만** 실행하는 것을 권장합니다. 앱을 두 번 띄우면 두 번째 창은 첫 번째 앱의 서버를 재사용하므로, 첫 번째 창을 닫으면 두 번째 창의 서버도 꺼집니다(브라우저 방식에서 터미널을 닫았을 때와 같음). 이때는 남은 창을 닫고 앱을 다시 실행하세요.
+- 화면에서 바꾸고 저장하지 않은 채 창을 닫으면(`Cmd+W`, `Cmd+Q`) "저장하지 않은 변경이 있습니다. 창을 닫을까요?" 확인 창이 뜹니다. 앱 창에서는 브라우저의 닫기 경고(`beforeunload`)가 동작하지 않아 앱이 0.5초마다 화면의 변경 여부를 읽어 대신 띄웁니다. 그래서 바꾸자마자(0.5초 안에) 닫으면 확인 창 없이 닫힐 수 있습니다.
 - 지원 Python: 앱 창은 `.venv`의 Python(Homebrew Python 3.13 + pywebview 6.2.1에서 확인)을 씁니다. 기본 `/usr/bin/python3`(3.9)에는 pywebview가 없고, 그 위에 설치하는 경우는 확인하지 않았습니다. `.venv`가 없으면 `jazz_app.command`가 설치 방법을 안내하고 종료합니다.
 - `.app` 번들이 아니라서 Dock에는 Python 아이콘으로 보이고, 실행한 터미널 창도 함께 열립니다.
 
@@ -188,12 +190,12 @@ macOS나 Brave가 없어도 돌아갑니다. `tests/fakebin/`의 가짜 명령�
 ```bash
 bash tests/test_jazz.sh                        # jazz.sh 시나리오 14개 (검사 32개)
 python3 -m unittest -v tests/test_settings.py  # 설정 서버 단위·통합 테스트 37개
-python3 -m unittest -v tests/test_app.py       # 데스크톱 앱 진입점 7개 (pywebview 없이 가짜 창으로)
-bash -n jazz.sh && python3 -m py_compile jazz_settings.py jazz_app.py   # 문법 검사 (CI와 동일)
+python3 -m unittest -v tests/test_app.py       # 데스크톱 앱 진입점 16개 (가짜 창으로. pywebview가 있으면 실제 API 확인 2개 추가)
+bash -n jazz.sh && python3 -m py_compile jazz_settings.py jazz_app.py && bash -n jazz_app.command   # 문법 검사 (CI와 동일)
 ```
 
 - `test_jazz.sh`는 마지막에 `결과: 32 통과, 0 실패`처럼 요약을 출력합니다.
-- `test_app.py`는 실제 창을 띄우지 않습니다. 빈 포트에서 서버 시작·창 닫으면 정리, 이미 떠 있는 설정 서버 재사용, 다른 프로그램이 포트를 쓸 때 종료, pywebview 미설치 안내를 확인합니다. 실제 창 표시는 수동으로 확인해야 합니다.
+- `test_app.py`는 실제 창을 띄우지 않습니다. 빈 포트에서 서버 시작·창 닫으면 정리, 이미 떠 있는 설정 서버 재사용, 다른 프로그램이 포트를 쓸 때 종료, pywebview 미설치 안내, 저장 안 한 변경이 있을 때 닫기 확인(닫기 처리기가 메인 스레드에서 JS를 부르지 않는지 포함)을 확인합니다. `.venv`로 실행하면 실제 pywebview API와 맞는지도 확인합니다. 실제 창 표시는 수동으로 확인해야 합니다.
 - CI는 `/bin/bash`로 실행하므로 macOS 러너에서는 **bash 3.2**로 돕니다. 한글 URL 인코딩 버그([#7](https://github.com/annkim7/autoplay-music/issues/7))는 bash 3.2에서만 재현되기 때문입니다. 로컬 Mac에서도 `/bin/bash tests/test_jazz.sh`로 같은 조건을 만들 수 있습니다.
 - v3.0 시점의 테스트(시나리오 검사 21개 + 단위·통합 25개)를 v2.1 코드에 돌리면 18개가 실패했습니다. 테스트가 실제 버그를 잡는다는 확인입니다([v3.0 노트](release-notes/v3.0.md)).
 - 가짜 명령으로 확인할 수 없는 실제 Brave, launchd, pmset 동작은 [#15 실기기 검증 체크리스트](https://github.com/annkim7/autoplay-music/issues/15)로 확인했습니다(9개 항목 완료, 2026-11-25). 검증 중 나온 수정 2건은 v3.2에 반영했습니다.
