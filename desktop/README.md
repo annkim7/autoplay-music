@@ -43,15 +43,17 @@ npm run dev      # 개발 창 (Electron 바이너리는 첫 실행 때 내려받
 
 - `obj.name`과 `obj['name']`(계산된 멤버 접근)을 모두 잡습니다. 변수에 담은 간접 접근(`electron[k]`)은 못 잡습니다(M2b 스파이 테스트 몫).
 - `src/`·`test/`·설정 파일에서 인라인 주석(`eslint-disable`, `/* eslint 규칙: "off" */`)으로 위 규칙을 끄면 테스트가 실패합니다. `test/lint.test.ts`가 `allowInlineConfig: false`로 실제 파일을 다시 lint합니다.
-- `utilityProcess`는 기본으로 막습니다(현재 쓰는 곳 없음). 쓰게 되면 `proc.ts`에 넣습니다. 최종 결정은 남경 님 몫입니다.
+- `utilityProcess`는 막습니다(2026-12-07 승인, 현재 쓰는 곳 없음). 쓰게 되면 `proc.ts`에만 넣습니다.
 - 규칙을 추가할 때는 어느 묶음인지 정하고(`eslint.config.mjs`의 `PROCESS_*`/`GENERAL_*`) lint 테스트 케이스를 같이 넣습니다.
 
-## 테스트 env 격리 (S4) — M1은 부분 충족
+## 테스트 env 격리 (S4)
 
-- **M1:** `test/setup.ts`가 테스트마다 `HOME`을 임시 폴더로 바꾸고, `test/env.test.ts`가 이를 단언합니다.
-- **M2a로 넘김:** "PATH 첫 항목이 fakebin" 단언. `desktop/dev/fakebin`이 M2a 산출물이기 때문입니다. 안전 규칙 문서의 S4 시점은 M1로 적혀 있지만, PATH 부분은 M2a에서 충족합니다.
+안전 규칙 S4의 시점은 `M1(워크플로 grep·HOME 격리) · M2a(PATH 첫 항목 fakebin)`입니다(2026-12-07 승인).
 
-개발 서버 CSP는 아직 없습니다. 기본안(남경 님 결정 대기): M3(실제 renderer 의존성이 들어오는 시점)에 개발 서버 전용 완화 CSP를 넣습니다.
+- **M1:** `test/setup.ts`가 테스트마다 `HOME`을 임시 폴더로 바꾸고, `test/env.test.ts`가 이를 단언합니다. 워크플로에 실제 시스템 명령 이름이 없는지는 CI와 `workflows.test.ts`가 확인합니다.
+- **M2a:** PATH 첫 항목이 `desktop/dev/fakebin`인지 단언합니다. `dev/fakebin`이 M2a 산출물이기 때문입니다.
+
+개발 서버(`npm run dev`)에는 CSP가 없습니다(HMR). 확인은 `npm run build && npm run preview`로 합니다. 개발 서버 전용 완화 CSP는 **M3**에서 넣습니다(2026-12-07 승인).
 
 ## CI
 

@@ -14,7 +14,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 | S1-예외 | ① 패키징된 앱의 `live` 모드가 Python API(`/api/apply` 등)를 거쳐 쓰는 것은 설계된 동작. ② M6 실기기 적용 1회는 **백업 후 남경 님이 직접** 수행하고 plist·`pmset -g sched`를 전후 비교 기록 | M6 체크리스트 이슈 | — | M6 |
 | **S2** | 기존 파일 `jazz.sh`, `jazz_settings.py`, `jazz_settings.html`, `jazz_app.py`, `*.command`, `tests/`를 **바꾸지 않는다**. 예외는 사이드카의 `j.PORT` 런타임 덮어쓰기 하나(파일 변경 아님) | CI에서 `git diff --exit-code d48489a -- jazz.sh jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/` (checkout은 `fetch-depth: 0`) | CI step `legacy-unchanged` | M1 |
 | **S3** | 기존 CI `test` job은 그대로 둔다. `desktop` job은 **추가만** 한다 | PR diff에서 `.github/workflows/test.yml`의 `test:` 블록 변경 0줄 (리뷰) | — | M1 |
-| **S4** | CI와 로컬의 테스트 러너(Vitest, E2E, unittest)는 실제 `launchctl`·`pmset`·`osascript`를 **읽기 목적이라도** 실행하지 않는다. 모든 desktop 테스트는 sandbox 모드와 `desktop/dev/fakebin`으로만 돈다. ("실제 명령 호출 0회"는 grep으로 감사할 수 있다. `print`만 허용하면 인자 단위로 감사해야 한다) 이 금지는 테스트 러너와 CI에만 해당한다. AI 세션의 읽기 전용 `launchctl list`·`print`는 S1이 허용한다 | `rg -n -e launchctl -e pmset -e osascript .github/workflows` 0건. 테스트 코드의 **실행 인자**(spawn·exec 첫 인자)에 `/bin/launchctl`·`/usr/bin/pmset`·`/usr/bin/osascript` 절대경로 0건(`calls.log` 단언 속 문자열은 제외). 테스트 시작 시 `HOME`이 임시 폴더이고 `PATH` 첫 항목이 fakebin인지 단언 | `setup › isolatedEnv` | M1 |
+| **S4** | CI와 로컬의 테스트 러너(Vitest, E2E, unittest)는 실제 `launchctl`·`pmset`·`osascript`를 **읽기 목적이라도** 실행하지 않는다. 모든 desktop 테스트는 sandbox 모드와 `desktop/dev/fakebin`으로만 돈다. ("실제 명령 호출 0회"는 grep으로 감사할 수 있다. `print`만 허용하면 인자 단위로 감사해야 한다) 이 금지는 테스트 러너와 CI에만 해당한다. AI 세션의 읽기 전용 `launchctl list`·`print`는 S1이 허용한다 | **M1:** 워크플로에서 명령 이름 검색 0건(검색어는 조각으로 조립). `setupFiles`가 `HOME`을 임시 폴더로 바꾸고, 실제 홈이 아님을 단언. **M2a:** PATH 첫 항목이 `desktop/dev/fakebin`인지 단언. 테스트 실행 인자(spawn·exec 첫 인자)에 `/bin/launchctl`·`/usr/bin/pmset`·`/usr/bin/osascript` 절대경로 0건(`calls.log` 단언 속 문자열은 제외) | `setup › isolatedEnv` | M1(워크플로 grep·HOME 격리) · M2a(PATH 첫 항목 fakebin) |
 
 ## B. 모드와 프로세스
 
@@ -66,6 +66,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 | 날짜 | 바뀐 규칙 | 내용 | PR |
 |---|---|---|---|
 | 2026-12-07 | S1, S4 | AI의 읽기 전용 `launchctl list`·`print` 허용. 쓰기·bootout·load는 금지. S4는 테스트 러너 금지 범위를 명확히 함 | #28 |
+| 2026-12-07 | S4 | 시점을 `M1(워크플로 grep·HOME 격리) · M2a(PATH 첫 항목 fakebin)`으로 나눔 | 이 PR |
 
 ---
 
