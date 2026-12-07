@@ -1,0 +1,14 @@
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+}
+body {
+  margin: 0;
+}
+.app {
+  padding: 48px;
+}
+.version {
+  opacity: 0.6;
+  font-size: 0.875rem;
+}
