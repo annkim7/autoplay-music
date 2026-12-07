@@ -1,0 +1,85 @@
+# 데스크톱 앱 결정 기록과 마일스톤
+
+이슈 [#27](https://github.com/annkim7/autoplay-music/issues/27)(Electron + React(TypeScript) 데스크톱 앱)의 열린 질문 Q1~Q9의 상태와 마일스톤을 한곳에 모읍니다. 설계 결정의 이유는 [ADR 목록](../adr/README.md)에, 구현 중 지키는 규칙은 [안전 규칙 체크리스트](safety-rules.md)에 있습니다.
+
+## 상태 표기
+
+| 상태 | 뜻 |
+|---|---|
+| **결정** | 남경 님이 승인함. 결정일을 적음 |
+| **기본안(미결정)** | 계획의 기본 제안대로 진행하지만 아직 승인받지 않음. 해당 마일스톤 전에 다시 확인 |
+| **미결정** | 기본안도 없음 |
+
+## 열린 질문 Q1~Q9
+
+| # | 질문 | 상태 | 내용 | 결정일 | 다시 볼 시점 |
+|---|---|---|---|---|---|
+| **Q1** | Apple Developer Program(연 99달러) 구매 | **결정 (보류)** | 구매를 보류합니다. **v5.0은 같은 Mac에서 쓰는 데모용 ad-hoc 서명 빌드**입니다. 외부 심사자는 설치하지 않고 README의 스크린샷·GIF·데모 영상으로 확인합니다. 공증·자동 업데이트·외부 배포는 M9(선택)에서 다룹니다 | 2026-12-07 | M9 |
+| Q2 | Python을 앱에 번들할까 | 기본안(미결정) | 번들하지 않음. `/usr/bin/python3`(3.9.6 **[확인]**) 사용, 없으면 `xcode-select --install` 안내 | — | M2a |
+| Q3 | pywebview 앱(`jazz_app.py`) 정리 시점 | 기본안(미결정) | v5.0에서는 README에 "구 방식"으로 표시만, 삭제 여부는 v5.1에서 판단 | — | M8 |
+| Q4 | 로그인 시 자동 실행, Tray 전용 모드 | 기본안(미결정) | 둘 다 설정으로 제공, 기본 꺼짐 | — | M5 |
+| Q5 | universal(x64 포함) 빌드 | 기본안(미결정) | arm64만 (사용 기기 arm64 **[확인]**) | — | M7 |
+| Q6 | 포트폴리오용으로 레포 공개 | 기본안(미결정) | 공개 전 개인 경로·로그 잔여 점검을 한 뒤 결정 | — | M8 |
+| **Q7** | 앱 이름과 번들 ID | **결정** | 앱 이름 **"Autoplay Jazz"**, 번들 ID **`com.annkim7.autoplayjazz`** | 2026-12-07 | — |
+| Q8 | 적용 전 백업 위치 | 기본안(미결정) | `~/Library/Application Support/Autoplay Jazz/backups/<시각>/` (홈 폴더의 `~/scripts.backup-…`은 택하지 않음) | — | M4 |
+| **Q9** | sandbox 사용자 이름 `jazzdev` 고정 | **결정 (동의)** | `jazzdev`로 고정 | 2026-12-07 | — |
+
+## 확정 기록 (2026-12-07)
+
+### 앱 이름과 번들 ID (Q7)
+
+| 항목 | 값 | 이 값이 정하는 것 |
+|---|---|---|
+| 앱 이름 | `Autoplay Jazz` | Electron `userData` 폴더 `~/Library/Application Support/Autoplay Jazz/`, 백업 위치, Dock·메뉴 막대·`.app` 이름 |
+| 번들 ID | `com.annkim7.autoplayjazz` | electron-builder `appId`, macOS TCC(자동화 권한) 식별자, 이후 서명·업데이트 식별자 |
+
+- **왜 M0에서 고정하나:** 리뷰는 M7 전 확정을 제안했지만, 번들 ID와 앱 이름은 `userData`·백업 폴더·TCC 식별자를 모두 정합니다. 개발 중에 바꾸면 백업 위치가 갈라지고 자동화 권한을 다시 받아야 하므로 M1(골격) 전에 정합니다.
+- `annkim7`은 GitHub 계정 이름으로, 레포 URL에 이미 공개돼 있습니다.
+
+### sandbox 사용자 이름 (Q9)
+
+- sandbox에서 사이드카와 `jazz.sh`를 실행할 때 `HOME`·`PATH`와 함께 **`LOGNAME=USER=jazzdev`**로 바꿉니다.
+- 그러면 `jazz_settings.py`의 라벨 접두사 `PREFIX`(`jazz_settings.py:28`)가 `com.jazzdev.jazz.`가 되어, 실수로 실제 `launchctl`이 실행되더라도 실제 예약 라벨 `com.<user>.jazz.*`와 겹치지 않습니다.
+- 셋 중 하나라도 빠지면 안전하지 않습니다. 이유는 [ADR-0002 위험 시나리오 표](../adr/0002-data-dir-and-safety-rules.md#위험-시나리오-27-반론-댓글-2-b)에 있습니다.
+- `getpass.getuser()`는 `LOGNAME` → `USER` → `LNAME` → `USERNAME` 순으로 환경변수를 먼저 읽습니다. `/usr/bin/python3` 3.9.6 소스에서 **[확인]**했고, M2a 회귀 테스트로 고정합니다.
+
+### 배포 범위 (Q1)
+
+- v5.0 = **같은 Mac에서 쓰는 데모용 ad-hoc 서명 빌드**(arm64, `.dmg`).
+- 처음 실행할 때 Gatekeeper 안내("시스템 설정 › 개인정보 보호 및 보안 › 그래도 열기")가 필요합니다. 최근 macOS에서 Control+클릭 우회가 막혔는지는 **[가정, M7 확인]**입니다.
+- 자동 업데이트(electron-updater)는 서명된 앱이 필요하고 레포가 private이라 v5.0에서는 넣지 않습니다. 앱에 GitHub 토큰을 넣는 방식은 금지합니다.
+- ad-hoc 빌드는 빌드마다 자동화 권한을 다시 물을 수 있습니다 **[가정, M6 확인]**.
+
+### 안전 규칙 승인과 launchd 읽기, 범위 (2026-12-07)
+
+- [안전 규칙](safety-rules.md) S1~S24를 승인했습니다. 리뷰 반영으로 바뀐 S1, S4, S16, S19도 포함합니다.
+- **AI의 실제 launchd 읽기:** `launchctl list`와 `launchctl print`는 허용합니다. 쓰기와 `bootout`·`load`(및 `unload`·`bootstrap`)는 계속 금지합니다. 테스트 러너와 CI 안에서는 읽기도 하지 않습니다(S4). 같은 스냅샷의 `pmset -g sched`와 `stat`는 읽기 전용이므로 함께 허용합니다.
+- **범위:** 사람이 `sidecar.py --live`를 직접 실행하는 것은 범위 밖입니다. `jazz_settings.py`를 직접 실행하는 것과 같고, 앱이 띄운 `--live`만 안전 규칙과 ADR의 대상입니다([ADR-0001](../adr/0001-electron-python-communication.md#7-신뢰-경계), [ADR-0002](../adr/0002-data-dir-and-safety-rules.md#10-범위와-읽기-전용-확인-2026-12-07-결정)).
+
+## 마일스톤 (한 단계 = PR 하나)
+
+#27 반론 댓글 3절의 갱신본입니다. M2는 리뷰 지적(🟡9)에 따라 M2a·M2b로 나눴습니다.
+
+| # | 내용과 산출물 | 완료 조건 (검증 가능) | 의존 |
+|---|---|---|---|
+| **M0** 준비 | ADR 0001~0003, [안전 규칙](safety-rules.md), 이 문서. **Q7 번들 ID·Q9 확정** | ADR-0001에 신뢰 경계, ADR-0002에 위험 시나리오 표. 안전 규칙 S1~S24 승인됨(2026-12-07). 기존 파일 변경 0줄 | — |
+| **M1** 골격 | electron-vite 골격, 보안 기본값, Fuses, CI `desktop` job, `src/main/proc.ts` 골격 | 빈 창이 뜸. `npm run typecheck && npm run lint && npm test && npm run build` 통과. ESLint의 `child_process` 제한 동작. CSP 위반 0건. 기존 `test` job 그대로 통과 | M0 |
+| **M2a** 사이드카 | `desktop/python/sidecar.py`(모드 필수, import 전 안전장치, 호환성 검사, import 후 재확인, `--readonly`의 `ReadOnlyH`, 핸드셰이크, stdin 감시), `desktop/dev/fakebin`, `.dev-home` 준비 스크립트 | `test_sidecar.py`(unittest): 종료 10·20·21 / 우회 시도 4종 모두 종료 20 / import 후 재확인 / 임의 포트에서 Host 검사·토큰·409 동작 / `--readonly`면 모든 POST 403 / `getpass` 환경변수 우선 회귀 / stdin EOF → 종료 | M1 |
+| **M2b** 관리자 | `SidecarManager`(백오프, 바쁨·죽음 구분, 자식만 정리, 모드 강제), `safety.ts` | Vitest: `--sandbox` 없으면 거부, 패키징 전 `live` 불가, POST 중 재시작 없음, 종료 후 고아 프로세스 0, live 핸드셰이크 `base` 불일치 시 중지, 실제 시스템 mtime 가드. 로컬 스냅샷 절차 확정(S1 ②) | M2a |
+| **M3** 프록시·읽기 화면 | IPC 함수, `apiProxy`(토큰 주입·`confirm_copy` 제거·적용은 시간제한 없음), zod 스키마, 설정·상태 읽기 화면과 배너(복사본·dirty·pmset·broken) | 계약 테스트(sandbox의 실제 `jazz_settings`에 모든 엔드포인트 호출 → zod 검사). renderer 번들에서 토큰 grep 0건 | M2b |
+| **M4** 편집·적용 | 편집 폼, 저장·적용, 409 → 네이티브 대화상자, 예약 삭제 경고, 적용 전 자동 백업, 암호 창 대기 표시, dirty·broken 배너, 닫기 전 미저장 확인 | **E2E 스모크(PR 필수):** 409 취소 → `calls.log`의 launchctl 0줄. 삭제 경고 취소 → 0줄. 백업 폴더 생성. 폼 "초안" / Tray "적용됨" 문구 구분 | M3 |
+| **M5** Tray | Tray 메뉴(`spawnChild` 사용), `nextAlarm.ts`, 재생/정지, Dock 숨김, 갱신 시점 | `nextAlarm` 표 기반 테스트 20개 이상. 메뉴 템플릿 스냅샷(dirty·broken 표시 포함). sandbox 정지 → fakebin 밖 `osascript` 0회 | M3 (M4와 병렬 가능) |
+| **M6** E2E + 실기기 | 전체 Playwright(main push·nightly), 수동 체크리스트 이슈(#15 형식), TCC 확인 3항목 | E2E 통과. 실기기에서 `live-readonly` 확인 → **백업 후 사람이** 실제 적용 1회 → plist 4개·`pmset -g sched` 전후 비교 기록. TCC: 앱 재생 시 권한 요청 주체 / launchd 알람이 전과 같이 재생 / ad-hoc 재빌드 후 다시 묻는지 | M4, M5 |
+| **M7** 패키징 | 데모용 ad-hoc `.dmg`(arm64), `extraResources`에 `sidecar.py`(fakebin 제외), 아이콘, `release-notes/v5.0.md`, `release-notes/create-releases.sh`의 `RELEASES`(`:13-22`)에 v5.0 추가와 dmg 업로드 | 앱 안에 `fakebin`·`.dev-home` 없음(`npx asar list` + `ls Resources`). `sidecar.py`가 asar 밖에 있음 **[가정 확인]**. 같은 Mac에서 설치 → `~/scripts` 감지 | M6 |
+| **M8** 포트폴리오 | README "데스크톱 앱" 절, `docs/05-v5-electron.md`(12/4 사후 검토 포함), 스크린샷·데모 GIF, `docs/ai-collaboration.md` v5 절 | README 링크 검사 통과. GIF ≤ 5MB. `git diff v4.0..v5.0 -- '*.py' '*.sh' '*.html'`이 비어 있음을 명시 | M7 |
+| M9 (선택) | 서명·공증·자동 업데이트, pywebview 정리 | Q1·Q3 결정 후 | M7 |
+
+### CI 도입 순서
+
+- **PR 필수:** typecheck, lint, Vitest, `test_sidecar.py`, build, E2E 스모크 1개(409 취소 → launchctl 0줄).
+- **전체 Playwright:** 처음에는 `main` push와 nightly에서만. 불안정한 테스트 비율이 2주 동안 2% 미만이면 PR 필수로 올립니다.
+- 기존 `test` job(Ubuntu + macOS bash 3.2)은 그대로 둡니다.
+
+### 진행 방식
+
+각 마일스톤은 지금까지와 같은 흐름으로 진행합니다: 🤖 Claude 구현 → 🔍 Cursor 리뷰 → 🤖 반영·반론. 완료 조건에는 "실제 `~/scripts`·LaunchAgents·pmset을 바꾸지 않았음"을 파일 mtime과, 사람 또는 AI가 테스트 러너 밖에서 뜨는 읽기 전용 launchd 스냅샷으로 증명하는 항목을 넣습니다([안전 규칙 S1](safety-rules.md)).

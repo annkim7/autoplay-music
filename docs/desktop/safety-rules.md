@@ -1,0 +1,114 @@
+# 데스크톱 앱 안전 규칙 체크리스트
+
+Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music/issues/27))을 구현하는 동안 **사람과 AI 모두** 지키는 규칙입니다. 목표는 하나입니다: **개발·테스트가 실제 알람(`~/scripts`, launchd, pmset, Brave)을 건드리지 않게 하는 것.** 2026-12-04에 개발용 복사본에서 적용해 실제 예약이 덮어쓰인 사고(#24)가 출발점입니다. 배경과 이유는 [ADR-0001](../adr/0001-electron-python-communication.md), [ADR-0002](../adr/0002-data-dir-and-safety-rules.md), [ADR-0003](../adr/0003-tray-play-stop.md)에 있습니다.
+
+- 규칙마다 **검증 방법**과 **테스트 이름 후보**를 붙입니다. 체크 표시만으로 "완료"라고 하지 않기 위해서입니다([AI 협업 기록](../ai-collaboration.md) #9의 교훈).
+- "시점"은 그 규칙을 자동 검사로 고정하는 마일스톤입니다. 그 전에는 리뷰와 사람이 확인합니다.
+- 규칙을 바꾸거나 예외를 두려면 이 문서를 고치는 PR을 따로 열고 승인받습니다.
+
+## A. 실제 시스템 보호
+
+| # | 규칙 | 검증 방법 | 테스트 이름 후보 | 시점 |
+|---|---|---|---|---|
+| **S1** | 개발·테스트·자동화(사람의 셸, AI 에이전트, Vitest, E2E, CI)는 실제 `~/scripts`, `~/Library/LaunchAgents`, launchd(`launchctl`), `pmset`에 **쓰지 않는다**. `launchctl bootout`·`load`·`unload`·`bootstrap`도 금지. 실제 launchd **읽기**(`launchctl list`, `launchctl print`)는 사람과 AI 모두 테스트 러너 밖에서 할 수 있다(2026-12-07 결정). 같은 스냅샷의 `pmset -g sched`와 `stat`도 읽기 전용이므로 허용. 테스트 러너 안에서는 읽기도 하지 않는다(S4) | ① **자동(파일):** 전역 테스트 시작·종료 시 `~/Library/LaunchAgents/*jazz*.plist`의 **파일 목록과 mtime**, `~/scripts/alarms.json`, `~/scripts/state/`를 비교해 바뀌면 실패(새로 생기거나 지워진 plist도 잡음). 로컬에서만 의미가 있고, CI에는 해당 파일이 없어 그냥 통과. ② **로컬 한정(launchd 메모리·pmset):** 위험 표 2행처럼 디스크는 그대로 두고 launchd에 올라간 작업만 바꾸는 경우는 ①로 잡을 수 없음. 그래서 PR 작업 전후에 사람 또는 AI가 테스트 러너 **밖에서** 읽기 전용 스냅샷(아래 PR 템플릿)을 떠서 diff가 없음을 기록 | `globalSetup › realSystemUntouched` (①), PR 템플릿 "로컬 스냅샷" (②) | M2b |
+| S1-예외 | ① 패키징된 앱의 `live` 모드가 Python API(`/api/apply` 등)를 거쳐 쓰는 것은 설계된 동작. ② M6 실기기 적용 1회는 **백업 후 남경 님이 직접** 수행하고 plist·`pmset -g sched`를 전후 비교 기록 | M6 체크리스트 이슈 | — | M6 |
+| **S2** | 기존 파일 `jazz.sh`, `jazz_settings.py`, `jazz_settings.html`, `jazz_app.py`, `*.command`, `tests/`를 **바꾸지 않는다**. 예외는 사이드카의 `j.PORT` 런타임 덮어쓰기 하나(파일 변경 아님) | CI에서 `git diff --exit-code d48489a -- jazz.sh jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/` (checkout은 `fetch-depth: 0`) | CI step `legacy-unchanged` | M1 |
+| **S3** | 기존 CI `test` job은 그대로 둔다. `desktop` job은 **추가만** 한다 | PR diff에서 `.github/workflows/test.yml`의 `test:` 블록 변경 0줄 (리뷰) | — | M1 |
+| **S4** | CI와 로컬의 테스트 러너(Vitest, E2E, unittest)는 실제 `launchctl`·`pmset`·`osascript`를 **읽기 목적이라도** 실행하지 않는다. 모든 desktop 테스트는 sandbox 모드와 `desktop/dev/fakebin`으로만 돈다. ("실제 명령 호출 0회"는 grep으로 감사할 수 있다. `print`만 허용하면 인자 단위로 감사해야 한다) 이 금지는 테스트 러너와 CI에만 해당한다. AI 세션의 읽기 전용 `launchctl list`·`print`는 S1이 허용한다 | `rg -n -e launchctl -e pmset -e osascript .github/workflows` 0건. 테스트 코드의 **실행 인자**(spawn·exec 첫 인자)에 `/bin/launchctl`·`/usr/bin/pmset`·`/usr/bin/osascript` 절대경로 0건(`calls.log` 단언 속 문자열은 제외). 테스트 시작 시 `HOME`이 임시 폴더이고 `PATH` 첫 항목이 fakebin인지 단언 | `setup › isolatedEnv` | M1 |
+
+## B. 모드와 프로세스
+
+| # | 규칙 | 검증 방법 | 테스트 이름 후보 | 시점 |
+|---|---|---|---|---|
+| **S5** | 개발 빌드(`!app.isPackaged`)의 기본 모드는 `sandbox` | 모드 판정 순수 함수 단위 테스트 | `safety.test.ts › defaults to sandbox when unpackaged` | M2b |
+| **S6** | `live`는 `app.isPackaged === true`일 때만. 패키징 전에는 `JAZZ_DESKTOP_MODE=live`여도 `sandbox`로 강제. 패키징 전 허용 모드는 `sandbox`·`live-readonly` 둘뿐 | 단위 테스트 (env 조합 표) | `safety.test.ts › forces sandbox when env=live and unpackaged` | M2b |
+| **S7** | main이 띄우는 **모든** 자식 프로세스는 `src/main/proc.ts`의 `spawnChild(mode, cmd, args)`로만 실행. 다른 파일에서 `child_process`·`node:child_process` import 금지 | ESLint `no-restricted-imports` (위반 시 lint 실패). Vitest에서 `child_process`를 스파이로 감싸 호출 출처 확인 | `npm run lint`, `proc.test.ts › every spawn goes through spawnChild` | M1(lint) · M2b(test) |
+| **S8** | `spawnChild`는 `envFor(mode)`의 env만 명시적으로 넘기고 `process.env`를 물려주지 않는다. sandbox env = `HOME=<dev-home>`, `PATH=<fakebin>:/usr/bin:/bin`, `LOGNAME=USER=jazzdev`, `LANG` | 단위 테스트로 env 전체를 스냅샷 비교 | `proc.test.ts › envFor(sandbox) is exact`, `› does not inherit process.env` | M2b |
+| **S9** | `mode=sandbox`이면 `--sandbox`가 빠진 사이드카 실행을 **예외로 거부** | 단위 테스트 | `sidecarManager.test.ts › rejects spawn without --sandbox` | M2b |
+| **S10** | 사이드카는 import **전에** 안전장치(HOME≠실제 홈, 명령 3개가 fakebin 안, `--base`≠실제 `~/scripts`, `LOGNAME`·`USER`=`jazzdev`)를, import **후에** `j.AGENTS`·`j.PREFIX`를 검사. 하나라도 어긋나면 종료 20 | unittest: ADR-0002 위험 시나리오 표의 우회 시도 4종이 모두 종료 20, 서버 미기동 | `test_sidecar.py › TestTripwire.test_real_home_real_path` / `test_fake_home_real_path` / `test_real_home_fake_path` / `test_real_logname` / `test_prefix_recheck_after_import` | M2a |
+| **S11** | 모드 인자(`--sandbox`·`--live`)가 없으면 종료 21, 구버전 설치본이면 종료 10. 10·20·21은 재시작하지 않음 | unittest + Vitest | `test_sidecar.py › test_missing_mode_exits_21`, `› test_old_install_exits_10`, `sidecarManager.test.ts › no restart on exit 10/20/21` | M2a · M2b |
+| **S12** | 적용(POST)이 진행 중이면 사이드카 재시작·SIGTERM 금지. 앱 종료 시 **앱이 띄운 자식 pid만** 정리(stdin 닫기 → SIGTERM → 3초 → SIGKILL). 8765의 외부 서버는 건드리지 않음 | Vitest 통합: 가짜 `osascript`가 `sleep 30`인 동안 재시작 없음. 종료 후 `ps`로 고아 0 | `sidecarManager.test.ts › no restart while POST in flight`, `› no orphans after quit` | M2b |
+| **S13** | sandbox 대상 폴더(`desktop/.dev-home/scripts`)는 **복사본**. 심볼릭 링크 금지(`BASE`가 `resolve()`로 worktree가 됨). `.dev-home`은 gitignore | 준비 스크립트 테스트 | `devHome.test.ts › copies files, no symlinks` | M2a |
+| **S14** | 배포 앱에 `dev/fakebin`·`.dev-home`이 들어가지 않는다 | `npx asar list` + `ls Contents/Resources`에서 0건 | M7 패키징 검사 | M7 |
+
+## C. 적용 흐름 (12/4 재발 방지)
+
+| # | 규칙 | 검증 방법 | 테스트 이름 후보 | 시점 |
+|---|---|---|---|---|
+| **S15** | renderer가 보낸 payload의 `confirm_copy`는 main이 **항상 제거**한다. 409를 받으면 main의 **네이티브 대화상자**(`dialog.showMessageBox`)에서 base·live 경로를 확인받은 뒤에만 main이 `confirm_copy`를 붙여 다시 보낸다 | 단위 테스트 + sandbox E2E(PR 필수 스모크): 복사본 base → 409 → 취소 → `calls.log`의 launchctl 0줄 | `apiProxy.test.ts › strips confirm_copy from renderer`, `› adds confirm_copy only after native confirm`, E2E `smoke: 409 cancel changes nothing` | M3 · M4 |
+| **S16** | live 위치가 여러 폴더("섞인 상태")면 적용을 막는다. `live`에서 핸드셰이크의 `location.base`가 main의 판정과 다르면 사이드카를 멈춘다. `is_live`가 거짓이면 복사본 배너를 띄우고 409 → 네이티브 확인 흐름만 허용한다(사이드카 종료 22는 두지 않음, ADR-0001) | plist 파싱 단위 테스트 + 핸드셰이크 검증 단위 테스트 | `liveLocation.test.ts › mixed dirs block apply`, `sidecarManager.test.ts › live handshake base mismatch stops sidecar` | M2b · M3 |
+| **S17** | 적용 전, 사라지는 예약이 있으면 네이티브 확인을 받는다 | sandbox E2E: 알람 삭제 후 적용 → 경고 → 취소 → launchctl 0줄 | E2E `delete warning cancel` | M4 |
+| **S18** | 적용 전 자동 백업(`~/Library/Application Support/Autoplay Jazz/backups/<시각>/`, 20개 보관). **백업 루트는 모드를 따른다**: 패키징 전에는 `app.setPath('userData', …)`로 `.dev-home` 아래로 분리해, sandbox 백업이 실제 백업 폴더에 섞이지 않게 한다. 복구는 안내만 하고 앱이 `launchctl`을 직접 실행하지 않는다 | 백업 폴더 생성·보관 개수·루트 경로 단위 테스트 | `backup.test.ts › creates snapshot before apply`, `› keeps 20`, `› sandbox backups stay under dev-home` | M4 |
+| **S19** | `live-readonly`에서는 세 겹으로 막는다: ① main 프록시가 `save`·`apply`·`test`·`stop`을 **모두 거부**, ② 사이드카 `--readonly`가 모든 POST를 403으로 거부(`ReadOnlyH`), ③ `spawnChild`가 `jazz.sh` 실행을 **거부**(Tray 재생·정지 비활성). 실제 HOME·PATH라 정지만 해도 실제 `state/`·`jazz.log`·Brave 탭이 바뀌기 때문. 참고: GET `/api/config`도 깨진 `alarms.json`의 이름을 바꿀 수 있음(기존 동작, ADR-0002 "감수할 점") | 단위 테스트 + unittest + 메뉴 템플릿 스냅샷 | `apiProxy.test.ts › live-readonly rejects all POST`, `test_sidecar.py › test_readonly_rejects_post`, `proc.test.ts › live-readonly refuses jazz.sh`, `tray.test.ts › play/stop disabled in live-readonly` | M2a · M3 · M5 |
+| **S20** | 앱은 `~/scripts`의 파일을 **직접 쓰지 않는다**(설치·복사·업데이트 안 함). 바뀌는 것은 Python API를 거친 결과뿐 | main 코드의 fs 쓰기 경로가 모드별 `userData`(패키징 전에는 `.dev-home` 아래)·`.dev-home`·임시 폴더뿐인지 리뷰. 쓰기 함수를 한 모듈로 모으고 경로 단언 | `fsGuard.test.ts › writes only under allowed roots` | M3 |
+
+## D. 토큰과 renderer
+
+| # | 규칙 | 검증 방법 | 테스트 이름 후보 | 시점 |
+|---|---|---|---|---|
+| **S21** | 사이드카 토큰은 main 메모리에만. 핸드셰이크 줄과 토큰을 로그에 남기지 않는다 | 로그 캡처 후 토큰 문자열 검색 0건 | `sidecar.test.ts › token never logged` | M2b |
+| **S22** | renderer 번들에 토큰·`X-Token`·Python 포트 접속 코드가 없다. renderer는 `contextBridge` 함수만 쓴다 | 빌드 후 `rg -n -F -e X-Token -e 127.0.0.1 out/renderer` 0건 | `bundle.test.ts › renderer has no token plumbing` | M3 |
+| **S23** | BrowserWindow 보안 기본값(`contextIsolation`, `sandbox`, `nodeIntegration: false`, 내비게이션·새 창·권한 요청 거부, CSP `connect-src 'none'`), Fuses 설정 | 설정 스냅샷 테스트, E2E에서 CSP 위반 0건 | `window.test.ts › secure defaults`, E2E `no CSP violations` | M1 |
+
+## E. Tray
+
+| # | 규칙 | 검증 방법 | 테스트 이름 후보 | 시점 |
+|---|---|---|---|---|
+| **S24** | Tray 정지의 `jazz.sh stop <id>`도 `spawnChild()`로 실행하고, id는 `^[a-z0-9_-]{1,32}$`로 검증한다 | sandbox E2E: 재생 → 정지 후 `fakebin/osascript` 기록 수가 기대값과 같고, **fakebin 밖 `osascript`는 0회**(PATH 첫 항목 검사로 증명) | `tray.test.ts › rejects invalid id`, E2E `stop uses fakebin only` | M5 |
+
+## 승인
+
+- [x] 위 규칙 S1~S24를 승인합니다. — 남경 님 (날짜: 2026-12-07)
+- 리뷰 반영으로 바뀐 S1, S4, S16, S19도 같은 날 승인했습니다.
+- 같은 날 추가 결정: AI가 실제 launchd를 `launchctl list`와 `launchctl print`로 **읽기 전용** 확인할 수 있음. 쓰기와 `bootout`·`load`(및 `unload`·`bootstrap`)는 계속 금지. 사람이 `sidecar.py --live`를 직접 실행하는 것은 범위 밖([ADR-0001](../adr/0001-electron-python-communication.md#7-신뢰-경계), [결정 기록](decisions.md)).
+- 승인 뒤 규칙을 바꾸면 아래 표에 바꾼 날짜와 PR 번호를 적습니다.
+
+| 날짜 | 바뀐 규칙 | 내용 | PR |
+|---|---|---|---|
+| 2026-12-07 | S1, S4 | AI의 읽기 전용 `launchctl list`·`print` 허용. 쓰기·bootout·load는 금지. S4는 테스트 러너 금지 범위를 명확히 함 | #28 |
+
+---
+
+## 로컬 스냅샷 (S1 ②)
+
+desktop PR 작업을 **시작하기 전과 끝낸 뒤**에 사람 또는 AI가 테스트 러너 밖에서 한 번씩 실행해 두 결과를 `diff`합니다. 읽기 전용 명령만 씁니다. 테스트 러너와 CI에서는 실행하지 않습니다(S4). AI는 아래 스냅샷에 적힌 `launchctl list`·`launchctl print`와 같은 스냅샷의 `pmset -g sched`·`stat`만 실행할 수 있습니다. `bootout`·`load`·`unload`·`bootstrap`과 쓰기 명령은 금지입니다(2026-12-07 결정). M0에서는 레포에 스크립트를 두지 않으므로, 아래 내용을 레포 밖 파일(예: `/tmp/jazz-snap.sh`)에 저장하고 `bash /tmp/jazz-snap.sh > /tmp/jazz-snap-before.txt`로 실행합니다. 작업 뒤에는 `after.txt`로 저장한 다음 `diff`합니다.
+
+```bash
+launchctl list | awk '$3 ~ /\.jazz\./ {print $3}' | sort | while read -r l; do
+  echo "== $l"
+  launchctl print "gui/$(id -u)/$l" | grep -E '^[[:space:]]*(program|path) = '
+  launchctl print "gui/$(id -u)/$l" | sed -n '/arguments = {/,/}/p'
+done
+pmset -g sched
+stat -f '%m %N' ~/Library/LaunchAgents/*jazz*.plist ~/scripts/alarms.json
+```
+
+- 라벨 목록에 `com.jazzdev.jazz.*`가 나타나도 위반입니다. sandbox 라벨이 실제 launchd에 올라갔다는 뜻입니다.
+- `launchctl print`의 필드 이름(`program`, `arguments`, `path`)은 **[가정, M2b에서 실제 출력으로 확정]**입니다.
+- 결과 파일에는 실제 사용자 이름과 경로가 들어 있으므로 PR에는 "diff 없음"만 적고 파일은 올리지 않습니다.
+
+## PR 체크리스트 템플릿
+
+desktop PR 본문에 아래를 붙여 넣고 채웁니다. 해당 없는 항목은 지우지 말고 "해당 없음"이라고 적습니다.
+
+```markdown
+### 안전 규칙 확인 (docs/desktop/safety-rules.md)
+- [ ] S1 실제 `~/scripts`·LaunchAgents·launchd·pmset을 바꾸지 않았음
+      — 로컬 스냅샷(launchd 라벨·program·arguments, `pmset -g sched`, mtime) 작업 전후 diff 없음
+- [ ] S2 기존 파일 무변경: `git diff --exit-code d48489a -- jazz.sh jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/` 통과
+- [ ] S3 기존 CI `test` job 변경 없음
+- [ ] S7 `child_process` 직접 import 없음 (`npm run lint` 통과)
+- [ ] 이번 PR이 고정한 규칙 번호와 테스트 이름: S__ → `____`
+- [ ] 새 [가정]이 있으면 ADR 또는 이 PR 본문에 적고, 확인할 마일스톤을 명시
+
+### 테스트
+- [ ] `bash tests/test_jazz.sh`
+- [ ] `/usr/bin/python3 -m unittest tests/test_settings.py tests/test_app.py`
+- [ ] (M1 이후) `cd desktop && npm run typecheck && npm run lint && npm test && npm run build`
+- [ ] (M2a 이후) `/usr/bin/python3 -m unittest -v desktop/python/tests/test_sidecar.py`
+- [ ] (M4 이후) E2E 스모크: 409 취소 → `calls.log`의 launchctl 0줄
+
+### 리뷰
+- [ ] 🤖 Claude 구현 → 🔍 Cursor 리뷰 → 🤖 반영·반론 댓글
+- [ ] 실기기에서 사람이 확인해야 하는 항목 (없으면 "없음"):
+```
