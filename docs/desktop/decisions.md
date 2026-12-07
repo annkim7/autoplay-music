@@ -50,13 +50,19 @@
 - 자동 업데이트(electron-updater)는 서명된 앱이 필요하고 레포가 private이라 v5.0에서는 넣지 않습니다. 앱에 GitHub 토큰을 넣는 방식은 금지합니다.
 - ad-hoc 빌드는 빌드마다 자동화 권한을 다시 물을 수 있습니다 **[가정, M6 확인]**.
 
+### 안전 규칙 승인과 launchd 읽기, 범위 (2026-12-07)
+
+- [안전 규칙](safety-rules.md) S1~S24를 승인했습니다. 리뷰 반영으로 바뀐 S1, S4, S16, S19도 포함합니다.
+- **AI의 실제 launchd 읽기:** `launchctl list`와 `launchctl print`는 허용합니다. 쓰기와 `bootout`·`load`(및 `unload`·`bootstrap`)는 계속 금지합니다. 테스트 러너와 CI 안에서는 읽기도 하지 않습니다(S4). 같은 스냅샷의 `pmset -g sched`와 `stat`는 읽기 전용이므로 함께 허용합니다.
+- **범위:** 사람이 `sidecar.py --live`를 직접 실행하는 것은 범위 밖입니다. `jazz_settings.py`를 직접 실행하는 것과 같고, 앱이 띄운 `--live`만 안전 규칙과 ADR의 대상입니다([ADR-0001](../adr/0001-electron-python-communication.md#7-신뢰-경계), [ADR-0002](../adr/0002-data-dir-and-safety-rules.md#10-범위와-읽기-전용-확인-2026-12-07-결정)).
+
 ## 마일스톤 (한 단계 = PR 하나)
 
 #27 반론 댓글 3절의 갱신본입니다. M2는 리뷰 지적(🟡9)에 따라 M2a·M2b로 나눴습니다.
 
 | # | 내용과 산출물 | 완료 조건 (검증 가능) | 의존 |
 |---|---|---|---|
-| **M0** 준비 | ADR 0001~0003, [안전 규칙](safety-rules.md), 이 문서. **Q7 번들 ID·Q9 확정** | ADR-0001에 신뢰 경계, ADR-0002에 위험 시나리오 표. 안전 규칙을 남경 님이 승인. 기존 파일 변경 0줄 | — |
+| **M0** 준비 | ADR 0001~0003, [안전 규칙](safety-rules.md), 이 문서. **Q7 번들 ID·Q9 확정** | ADR-0001에 신뢰 경계, ADR-0002에 위험 시나리오 표. 안전 규칙 S1~S24 승인됨(2026-12-07). 기존 파일 변경 0줄 | — |
 | **M1** 골격 | electron-vite 골격, 보안 기본값, Fuses, CI `desktop` job, `src/main/proc.ts` 골격 | 빈 창이 뜸. `npm run typecheck && npm run lint && npm test && npm run build` 통과. ESLint의 `child_process` 제한 동작. CSP 위반 0건. 기존 `test` job 그대로 통과 | M0 |
 | **M2a** 사이드카 | `desktop/python/sidecar.py`(모드 필수, import 전 안전장치, 호환성 검사, import 후 재확인, `--readonly`의 `ReadOnlyH`, 핸드셰이크, stdin 감시), `desktop/dev/fakebin`, `.dev-home` 준비 스크립트 | `test_sidecar.py`(unittest): 종료 10·20·21 / 우회 시도 4종 모두 종료 20 / import 후 재확인 / 임의 포트에서 Host 검사·토큰·409 동작 / `--readonly`면 모든 POST 403 / `getpass` 환경변수 우선 회귀 / stdin EOF → 종료 | M1 |
 | **M2b** 관리자 | `SidecarManager`(백오프, 바쁨·죽음 구분, 자식만 정리, 모드 강제), `safety.ts` | Vitest: `--sandbox` 없으면 거부, 패키징 전 `live` 불가, POST 중 재시작 없음, 종료 후 고아 프로세스 0, live 핸드셰이크 `base` 불일치 시 중지, 실제 시스템 mtime 가드. 로컬 스냅샷 절차 확정(S1 ②) | M2a |
@@ -76,4 +82,4 @@
 
 ### 진행 방식
 
-각 마일스톤은 지금까지와 같은 흐름으로 진행합니다: 🤖 Claude 구현 → 🔍 Cursor 리뷰 → 🤖 반영·반론. 완료 조건에는 "실제 `~/scripts`·LaunchAgents·pmset을 바꾸지 않았음"을 mtime으로 증명하는 항목을 넣습니다([안전 규칙 S1](safety-rules.md)).
+각 마일스톤은 지금까지와 같은 흐름으로 진행합니다: 🤖 Claude 구현 → 🔍 Cursor 리뷰 → 🤖 반영·반론. 완료 조건에는 "실제 `~/scripts`·LaunchAgents·pmset을 바꾸지 않았음"을 파일 mtime과, 사람 또는 AI가 테스트 러너 밖에서 뜨는 읽기 전용 launchd 스냅샷으로 증명하는 항목을 넣습니다([안전 규칙 S1](safety-rules.md)).

@@ -131,6 +131,11 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 
 번들 ID는 `userData`·백업 폴더·TCC 식별자를 모두 정하므로, 바꾸면 기존 백업과 권한을 잃습니다. 그래서 M1 전에(M0에서) 고정합니다. 자세한 결정 기록은 [decisions.md](../desktop/decisions.md)에 있습니다.
 
+### 10. 범위와 읽기 전용 확인 (2026-12-07 결정)
+
+- 사람이 `sidecar.py --live`를 터미널에서 직접 실행하는 것은 **범위 밖**입니다. 앱이 `SidecarManager`로 `--live`를 띄우는 경우만 이 ADR이 다룹니다. 직접 실행은 `jazz_settings.py`를 직접 실행하는 것과 같은 신뢰 수준입니다([ADR-0001 신뢰 경계](0001-electron-python-communication.md#7-신뢰-경계)).
+- 실제 launchd를 **읽기 전용**으로 확인하는 것(`launchctl list`, `launchctl print`)은 사람과 AI 모두 할 수 있습니다. 쓰기와 `bootout`·`load`·`unload`·`bootstrap`은 금지입니다. 테스트 러너 안에서는 읽기도 하지 않습니다([안전 규칙 S1·S4](../desktop/safety-rules.md)).
+
 ## 기각한 대안
 
 | 대안 | 기각 이유 |
@@ -155,7 +160,7 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 - sandbox용 가짜 명령(`desktop/dev/fakebin`)과 `.dev-home` 준비 스크립트를 따로 유지해야 합니다. 배포 앱에는 넣지 않아야 합니다(M7 확인).
 - sandbox는 실제 launchd·pmset·Brave 동작을 확인하지 못합니다. 이 부분은 M6 실기기 체크리스트(사람)가 맡습니다.
 - 라벨 분리는 `getpass.getuser()`의 환경변수 우선 동작에 기댑니다. 3.9.6에서 **[확인]**했지만 Python이 바뀔 수 있으므로 M2a 회귀 테스트로 고정해야 합니다.
-- 위험 표 2행(가짜 HOME + 실제 PATH)은 디스크 파일을 바꾸지 않고 launchd 메모리만 바꿉니다. 그래서 테스트의 mtime 가드로는 잡지 못합니다. 막는 것은 S8~S10이고, 증거는 로컬 한정 launchd 스냅샷입니다([안전 규칙 S1](../desktop/safety-rules.md)).
+- 위험 표 2행(가짜 HOME + 실제 PATH)은 디스크 파일을 바꾸지 않고 launchd 메모리만 바꿉니다. 그래서 테스트의 mtime 가드로는 잡지 못합니다. 막는 것은 S8~S10이고, 증거는 로컬 한정 launchd 스냅샷입니다. 이 스냅샷은 사람 또는 AI가 테스트 러너 밖에서 `launchctl list`·`print`로 뜹니다(2026-12-07 결정, [안전 규칙 S1](../desktop/safety-rules.md)).
 - 실제 launchd를 쓰는 사람은 한 명뿐이라, M6 실기기 적용 전에는 백업이 필수입니다.
 - 브라우저 방식(8765)으로 실제 설정 화면을 동시에 열면 이 ADR의 장치 밖입니다. 감지 배너로만 알립니다.
 - `live-readonly`의 GET도 완전한 읽기 전용은 아닙니다. 실제 `alarms.json`이 깨져 있으면 `/api/config`를 읽는 순간 `read_data()`가 그 파일을 `alarms.json.broken-<시각>`으로 이름을 바꿉니다(`jazz_settings.py:58-62`). 기존 동작이고 데이터는 보존되지만, "읽기만 했는데 파일이 바뀌었다"로 보일 수 있습니다.

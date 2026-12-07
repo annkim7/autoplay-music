@@ -10,11 +10,11 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 
 | # | 규칙 | 검증 방법 | 테스트 이름 후보 | 시점 |
 |---|---|---|---|---|
-| **S1** | 개발·테스트·자동화(사람의 셸, AI 에이전트, Vitest, E2E, CI)는 실제 `~/scripts`, `~/Library/LaunchAgents`, launchd(`launchctl`), `pmset`에 **쓰지 않는다**. 실제 launchd·pmset **읽기**(`launchctl list`·`print`, `pmset -g sched`)는 사람이 터미널에서만 하고, 테스트 러너 안에서는 하지 않는다(S4). AI 세션의 읽기 허용 여부는 남경 님이 정함(미결정, 그 전까지 금지) | ① **자동(파일):** 전역 테스트 시작·종료 시 `~/Library/LaunchAgents/*jazz*.plist`의 **파일 목록과 mtime**, `~/scripts/alarms.json`, `~/scripts/state/`를 비교해 바뀌면 실패(새로 생기거나 지워진 plist도 잡음). 로컬에서만 의미가 있고, CI에는 해당 파일이 없어 그냥 통과. ② **로컬 한정(launchd 메모리·pmset):** 위험 표 2행처럼 디스크는 그대로 두고 launchd에 올라간 작업만 바꾸는 경우는 ①로 잡을 수 없음. 그래서 PR 작업 전후에 사람이 테스트 러너 **밖에서** 읽기 전용 스냅샷(아래 PR 템플릿)을 떠서 diff가 없음을 기록 | `globalSetup › realSystemUntouched` (①), PR 템플릿 "로컬 스냅샷" (②) | M2b |
+| **S1** | 개발·테스트·자동화(사람의 셸, AI 에이전트, Vitest, E2E, CI)는 실제 `~/scripts`, `~/Library/LaunchAgents`, launchd(`launchctl`), `pmset`에 **쓰지 않는다**. `launchctl bootout`·`load`·`unload`·`bootstrap`도 금지. 실제 launchd **읽기**(`launchctl list`, `launchctl print`)는 사람과 AI 모두 테스트 러너 밖에서 할 수 있다(2026-12-07 결정). 같은 스냅샷의 `pmset -g sched`와 `stat`도 읽기 전용이므로 허용. 테스트 러너 안에서는 읽기도 하지 않는다(S4) | ① **자동(파일):** 전역 테스트 시작·종료 시 `~/Library/LaunchAgents/*jazz*.plist`의 **파일 목록과 mtime**, `~/scripts/alarms.json`, `~/scripts/state/`를 비교해 바뀌면 실패(새로 생기거나 지워진 plist도 잡음). 로컬에서만 의미가 있고, CI에는 해당 파일이 없어 그냥 통과. ② **로컬 한정(launchd 메모리·pmset):** 위험 표 2행처럼 디스크는 그대로 두고 launchd에 올라간 작업만 바꾸는 경우는 ①로 잡을 수 없음. 그래서 PR 작업 전후에 사람 또는 AI가 테스트 러너 **밖에서** 읽기 전용 스냅샷(아래 PR 템플릿)을 떠서 diff가 없음을 기록 | `globalSetup › realSystemUntouched` (①), PR 템플릿 "로컬 스냅샷" (②) | M2b |
 | S1-예외 | ① 패키징된 앱의 `live` 모드가 Python API(`/api/apply` 등)를 거쳐 쓰는 것은 설계된 동작. ② M6 실기기 적용 1회는 **백업 후 남경 님이 직접** 수행하고 plist·`pmset -g sched`를 전후 비교 기록 | M6 체크리스트 이슈 | — | M6 |
 | **S2** | 기존 파일 `jazz.sh`, `jazz_settings.py`, `jazz_settings.html`, `jazz_app.py`, `*.command`, `tests/`를 **바꾸지 않는다**. 예외는 사이드카의 `j.PORT` 런타임 덮어쓰기 하나(파일 변경 아님) | CI에서 `git diff --exit-code d48489a -- jazz.sh jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/` (checkout은 `fetch-depth: 0`) | CI step `legacy-unchanged` | M1 |
 | **S3** | 기존 CI `test` job은 그대로 둔다. `desktop` job은 **추가만** 한다 | PR diff에서 `.github/workflows/test.yml`의 `test:` 블록 변경 0줄 (리뷰) | — | M1 |
-| **S4** | CI와 로컬의 테스트 러너(Vitest, E2E, unittest)는 실제 `launchctl`·`pmset`·`osascript`를 **읽기 목적이라도** 실행하지 않는다. 모든 desktop 테스트는 sandbox 모드와 `desktop/dev/fakebin`으로만 돈다. ("실제 명령 호출 0회"는 grep으로 감사할 수 있다. `print`만 허용하면 인자 단위로 감사해야 한다) | `rg -n -e launchctl -e pmset -e osascript .github/workflows` 0건. 테스트 코드의 **실행 인자**(spawn·exec 첫 인자)에 `/bin/launchctl`·`/usr/bin/pmset`·`/usr/bin/osascript` 절대경로 0건(`calls.log` 단언 속 문자열은 제외). 테스트 시작 시 `HOME`이 임시 폴더이고 `PATH` 첫 항목이 fakebin인지 단언 | `setup › isolatedEnv` | M1 |
+| **S4** | CI와 로컬의 테스트 러너(Vitest, E2E, unittest)는 실제 `launchctl`·`pmset`·`osascript`를 **읽기 목적이라도** 실행하지 않는다. 모든 desktop 테스트는 sandbox 모드와 `desktop/dev/fakebin`으로만 돈다. ("실제 명령 호출 0회"는 grep으로 감사할 수 있다. `print`만 허용하면 인자 단위로 감사해야 한다) 이 금지는 테스트 러너와 CI에만 해당한다. AI 세션의 읽기 전용 `launchctl list`·`print`는 S1이 허용한다 | `rg -n -e launchctl -e pmset -e osascript .github/workflows` 0건. 테스트 코드의 **실행 인자**(spawn·exec 첫 인자)에 `/bin/launchctl`·`/usr/bin/pmset`·`/usr/bin/osascript` 절대경로 0건(`calls.log` 단언 속 문자열은 제외). 테스트 시작 시 `HOME`이 임시 폴더이고 `PATH` 첫 항목이 fakebin인지 단언 | `setup › isolatedEnv` | M1 |
 
 ## B. 모드와 프로세스
 
@@ -58,14 +58,20 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 
 ## 승인
 
-- [ ] 위 규칙 S1~S24를 승인합니다. — 남경 님 (날짜: ____)
-- 승인 뒤 규칙을 바꾸면 이 표에 바꾼 날짜와 PR 번호를 적습니다.
+- [x] 위 규칙 S1~S24를 승인합니다. — 남경 님 (날짜: 2026-12-07)
+- 리뷰 반영으로 바뀐 S1, S4, S16, S19도 같은 날 승인했습니다.
+- 같은 날 추가 결정: AI가 실제 launchd를 `launchctl list`와 `launchctl print`로 **읽기 전용** 확인할 수 있음. 쓰기와 `bootout`·`load`(및 `unload`·`bootstrap`)는 계속 금지. 사람이 `sidecar.py --live`를 직접 실행하는 것은 범위 밖([ADR-0001](../adr/0001-electron-python-communication.md#7-신뢰-경계), [결정 기록](decisions.md)).
+- 승인 뒤 규칙을 바꾸면 아래 표에 바꾼 날짜와 PR 번호를 적습니다.
+
+| 날짜 | 바뀐 규칙 | 내용 | PR |
+|---|---|---|---|
+| 2026-12-07 | S1, S4 | AI의 읽기 전용 `launchctl list`·`print` 허용. 쓰기·bootout·load는 금지. S4는 테스트 러너 금지 범위를 명확히 함 | 이 PR |
 
 ---
 
 ## 로컬 스냅샷 (S1 ②)
 
-desktop PR 작업을 **시작하기 전과 끝낸 뒤**에 사람이 터미널에서 한 번씩 실행해 두 결과를 `diff`합니다. 읽기 전용 명령만 씁니다. 테스트 러너와 CI에서는 실행하지 않습니다(S4). M0에서는 레포에 스크립트를 두지 않으므로, 아래 내용을 레포 밖 파일(예: `/tmp/jazz-snap.sh`)에 저장하고 `bash /tmp/jazz-snap.sh > /tmp/jazz-snap-before.txt`로 실행합니다. 작업 뒤에는 `after.txt`로 저장한 다음 `diff`합니다.
+desktop PR 작업을 **시작하기 전과 끝낸 뒤**에 사람 또는 AI가 테스트 러너 밖에서 한 번씩 실행해 두 결과를 `diff`합니다. 읽기 전용 명령만 씁니다. 테스트 러너와 CI에서는 실행하지 않습니다(S4). AI는 아래 스냅샷에 적힌 `launchctl list`·`launchctl print`와 같은 스냅샷의 `pmset -g sched`·`stat`만 실행할 수 있습니다. `bootout`·`load`·`unload`·`bootstrap`과 쓰기 명령은 금지입니다(2026-12-07 결정). M0에서는 레포에 스크립트를 두지 않으므로, 아래 내용을 레포 밖 파일(예: `/tmp/jazz-snap.sh`)에 저장하고 `bash /tmp/jazz-snap.sh > /tmp/jazz-snap-before.txt`로 실행합니다. 작업 뒤에는 `after.txt`로 저장한 다음 `diff`합니다.
 
 ```bash
 launchctl list | awk '$3 ~ /\.jazz\./ {print $3}' | sort | while read -r l; do
