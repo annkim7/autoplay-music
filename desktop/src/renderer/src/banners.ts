@@ -1,6 +1,6 @@
 /**
- * 읽기 화면 배너 계산 (순수 함수, 테스트: test/schema.test.ts의 `banners (읽기 화면)`).
- * 앱 상태(main)와 설정(`/api/config`)에서 사람이 봐야 할 경고를 뽑습니다. 편집 기능은 없습니다(M4).
+ * 화면 배너 계산 (순수 함수, 테스트: test/schema.test.ts의 `banners (읽기 화면)`, test/draft.test.ts의 진행 중 POST).
+ * 앱 상태(main)와 설정(`/api/config`)에서 사람이 봐야 할 경고를 뽑습니다.
  */
 import type { AppStateView, ConfigView } from '../../shared/schema'
 
@@ -72,9 +72,49 @@ function mixedLines(app: AppStateView): string[] {
   return [`설정 서버를 읽기 전용으로 띄우는 중입니다(기준 폴더: ${live.shownBase}). 준비되면 설정을 보여 줍니다.`, blocked]
 }
 
-export function banners(app: AppStateView | undefined, cfg: ConfigView | undefined): Banner[] {
+const OP_TEXT: Record<string, string> = { save: '저장', apply: '적용', test: '재생 테스트', stop: '재생 정지' }
+/** 이보다 오래 걸리면 "대기 중" 배너를 띄웁니다(짧은 저장마다 깜박이지 않게) */
+export const PENDING_BANNER_AFTER_MS = 3_000
+
+/**
+ * 진행 중인 POST 배너 (README "멈춘 POST와 암호 창 대기"). 시간 제한 없이 기다리므로 사람이 상황을 판단할 재료를 줍니다.
+ * - 시작 뒤 ping이 살아 있음 → "응답 대기 중": 설정 서버는 살아 있고 요청이 끝나길 기다리는 중(예: 관리자 암호 창)
+ * - 시작 뒤 ping 실패 → "응답 없음": 설정 서버가 멈췄을 수 있음
+ * - 아직 ping 결과 없음 → 확인 중
+ * 어느 경우에도 앱은 자동으로 끊지 않습니다(끊어도 서버 작업은 LOCK 안에서 계속됨). 종료하면 확인 후 강제 종료할 수 있습니다.
+ */
+export function pendingBanner(app: AppStateView, now: number): Banner | undefined {
+  const p = app.pendingPost
+  if (!p) return undefined
+  const elapsed = Math.max(0, now - p.startedAt)
+  if (elapsed < PENDING_BANNER_AFTER_MS) return undefined
+  const sec = Math.floor(elapsed / 1000)
+  const what = OP_TEXT[p.op] ?? p.op
+  const tail = '앱은 자동으로 끊지 않습니다. 앱을 종료하면 기다릴지 강제 종료할지 묻습니다.'
+  if (!p.lastPing) {
+    return { id: 'pending', level: 'info', title: `${what} 진행 중 (${sec}초)`, lines: ['설정 서버가 살아 있는지 확인하는 중입니다.', tail] }
+  }
+  if (p.lastPing.alive) {
+    return {
+      id: 'pending',
+      level: 'info',
+      title: `${what} 응답 대기 중 (${sec}초)`,
+      lines: ['설정 서버는 살아 있습니다. 관리자 암호 창이 떠 있으면 입력하거나 취소하세요.', tail],
+    }
+  }
+  return {
+    id: 'pending',
+    level: 'error',
+    title: `${what} 응답 없음 (${sec}초)`,
+    lines: ['설정 서버가 상태 확인에도 응답하지 않습니다. 멈췄을 수 있습니다.', tail],
+  }
+}
+
+export function banners(app: AppStateView | undefined, cfg: ConfigView | undefined, now: number = Date.now()): Banner[] {
   const out: Banner[] = []
   if (app) {
+    const pb = pendingBanner(app, now)
+    if (pb) out.push(pb)
     if (app.mode === 'live-readonly') {
       out.push({ id: 'readonly', level: 'info', title: '읽기 전용 (live-readonly)', lines: ['실제 설정을 보기만 합니다. 저장·적용·재생 테스트는 막혀 있습니다.'] })
     } else if (app.mode === 'sandbox') {
@@ -103,6 +143,7 @@ export function banners(app: AppStateView | undefined, cfg: ConfigView | undefin
           lines: [
             ...(ia.dirty ? ['저장된 설정과 실제 예약이 다를 수 있습니다.'] : []),
             ...(ia.launchd_broken?.length ? [`복구되지 않은 예약: ${ia.launchd_broken.join(', ')}`] : []),
+            ...(app.lastBackup ? [`적용 전 백업: ${app.lastBackup} (폴더 안 README.txt의 안내대로 복구)`] : []),
           ],
         })
     }
@@ -115,7 +156,7 @@ export function banners(app: AppStateView | undefined, cfg: ConfigView | undefin
         id: 'copy',
         level: 'warn',
         title: '복사본에서 실행 중',
-        lines: [`이 폴더: ${cfg.location.base}`, `지금 알람 예약이 실행하는 폴더: ${cfg.location.live.join(', ')}`, '적용하려면 확인이 필요합니다(M4).'],
+        lines: [`이 폴더: ${cfg.location.base}`, `지금 알람 예약이 실행하는 폴더: ${cfg.location.live.join(', ')}`, '"저장하고 적용"하면 경로를 보여 주는 확인 창이 한 번 더 뜹니다.'],
       })
     }
     if (cfg.warning) out.push({ id: 'warning', level: 'warn', title: '설정 파일 경고', lines: [cfg.warning] })

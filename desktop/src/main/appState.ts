@@ -7,9 +7,21 @@
  *   `launchd_broken`을 확인해 `interruptedApply`로 노출합니다. 둘 다 문제없으면 표시를 지웁니다. 확인 중에 또 죽으면
  *   세대 번호로 오래된 응답을 버립니다.
  * - live 계열이면 main의 설치 위치 판정(S16)과 사이드카 `location.live`가 다를 때 적용을 막는 메모를 붙입니다.
+ * - M4: 편집 폼 쓰기 버튼(`writes`), 진행 중인 POST와 그동안의 ping 결과(`pendingPost`, 멈춘 POST와 암호 창 대기 구분),
+ *   가장 최근 적용 전 백업(`lastBackup`).
  * - electron을 import하지 않습니다.
  */
-import type { AppMode, AppStateView, ApiResult, ConfigView, InterruptedApplyView, SidecarView } from '../shared/schema'
+import type {
+  AppMode,
+  AppStateView,
+  ApiResult,
+  ConfigView,
+  InterruptedApplyView,
+  PendingPostView,
+  PostOpName,
+  SidecarView,
+  WritesView,
+} from '../shared/schema'
 import { sameLiveDirs } from './liveLocation'
 import type { LiveLocation } from './liveLocation'
 import type { Location, SidecarStatus } from './sidecarManager'
@@ -45,17 +57,24 @@ export class AppStateStore {
   readonly #getConfig: () => Promise<ApiResult<ConfigView>>
   readonly #listeners = new Set<(s: AppStateView) => void>()
   #src: AppStateSource | undefined
+  readonly #now: () => number
+  #posts: PendingPostView[] = []
+  #pending: PendingPostView | undefined
+  #pingResult: { at: number; alive: boolean } | undefined
+  #lastBackup: string | undefined
 
   constructor(opts: {
     mode: AppMode
     modeNotice?: string
     live?: LiveLocation
     getConfig: () => Promise<ApiResult<ConfigView>>
+    now?: () => number
   }) {
     this.#mode = opts.mode
     this.#modeNotice = opts.modeNotice
     this.#live = opts.live
     this.#getConfig = opts.getConfig
+    this.#now = opts.now ?? (() => Date.now())
     this.#sidecar = { state: 'not-started', busy: false }
   }
 
@@ -92,8 +111,79 @@ export class AppStateStore {
       sidecar: this.#sidecar,
       ...(live ? { live } : {}),
       ...(this.#interrupted ? { interruptedApply: this.#interrupted } : {}),
-      writesEnabled: false,
+      writes: this.#writes(),
+      ...(this.#pending ? { pendingPost: this.#pending } : {}),
+      ...(this.#lastBackup ? { lastBackup: this.#lastBackup } : {}),
     }
+  }
+
+  /**
+   * 편집 폼 쓰기 버튼 (M4). main 프록시·쓰기 흐름의 거부 규칙과 같은 순서입니다(화면은 이유를 보여 주기만 하고,
+   * 실제로 막는 것은 main).
+   */
+  #writes(): WritesView {
+    if (this.#mode === 'live-readonly') {
+      const reason =
+        this.#live?.kind === 'mixed'
+          ? '알람 예약이 여러 폴더를 가리켜(섞인 상태) 읽기 전용으로 띄웠습니다. 저장·적용·재생 테스트를 막습니다.'
+          : '읽기 전용 모드(live-readonly)라 저장·적용·재생 테스트를 막습니다.'
+      return { save: false, apply: false, reason }
+    }
+    if (this.#sidecar.state !== 'ready') return { save: false, apply: false, reason: '설정 서버가 준비되지 않았습니다.' }
+    const blocked = this.applyBlockedReason()
+    if (blocked) return { save: true, apply: false, reason: blocked }
+    return { save: true, apply: true }
+  }
+
+  /**
+   * POST 진행 표시 시작 (apiProxy의 `onPost`). 돌려준 함수로 끝냅니다. 동시에 여러 개면 가장 먼저 시작한 것을 보여 줍니다.
+   */
+  beginPost(op: PostOpName): () => void {
+    const entry: PendingPostView = { op, startedAt: this.#now() }
+    this.#posts.push(entry)
+    this.#refreshPending()
+    let done = false
+    return () => {
+      if (done) return
+      done = true
+      this.#posts = this.#posts.filter((p) => p !== entry)
+      this.#refreshPending()
+    }
+  }
+
+  /**
+   * 헬스체크 ping 결과 (HealthMonitor의 `onResult`). POST 진행 중일 때만 기록해 "응답 대기(살아 있음)"와
+   * "응답 없음(멈춤 의심)"을 구분합니다. 진행 중이 아니면 무시합니다.
+   */
+  notePing(alive: boolean): void {
+    if (!this.#pending) return
+    this.#pingResult = { at: this.#now(), alive }
+    this.#refreshPending()
+  }
+
+  /** 적용 전 자동 백업을 만들었을 때(S18) */
+  setLastBackup(dir: string): void {
+    this.#lastBackup = dir
+    this.#emit()
+  }
+
+  /** 그 백업을 지웠을 때(409 확인 취소). 지금 표시 중인 것이 그 폴더면 지웁니다 */
+  clearLastBackup(dir: string): void {
+    if (this.#lastBackup !== dir) return
+    this.#lastBackup = undefined
+    this.#emit()
+  }
+
+  #refreshPending(): void {
+    const first = this.#posts[0]
+    if (!first) {
+      this.#pending = undefined
+      this.#pingResult = undefined
+    } else {
+      const ping = this.#pingResult && this.#pingResult.at >= first.startedAt ? this.#pingResult : undefined
+      this.#pending = { ...first, ...(ping ? { lastPing: ping } : {}) }
+    }
+    this.#emit()
   }
 
   onChange(fn: (s: AppStateView) => void): () => void {

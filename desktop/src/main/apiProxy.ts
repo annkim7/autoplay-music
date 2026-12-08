@@ -6,8 +6,8 @@
  * - 허용 목록(작업 이름 → 경로)만 프록시합니다. 호출자는 경로 문자열이 아니라 작업 이름을 넘깁니다.
  *   `GET /`·`/index.html`은 토큰을 치환한 HTML을 돌려주므로(`jazz_settings.py:436`) 목록에 없습니다.
  * - POST
- *   - renderer payload의 `confirm_copy`는 **항상 제거**합니다(S15). 409를 받으면 M3에서는 "확인 필요"
- *     결과로만 돌려줍니다. 네이티브 확인 뒤 main이 `confirm_copy`를 붙여 다시 보내는 흐름은 M4입니다.
+ *   - renderer payload의 `confirm_copy`는 **항상 제거**합니다(S15). 409를 받으면 main이 주입한 네이티브 확인
+ *     (`PostOptions.confirmCopy`)을 거친 뒤에만 서버가 준 위치로 `confirm_copy`를 붙여 한 번 다시 보냅니다(M4).
  *   - `live-readonly`에서는 save·apply·test·stop을 **모두** 여기서 거부합니다(S19①, 사이드카 `--readonly`와 이중).
  *   - 적용 차단 판정(섞인 상태 등, S16)이 있으면 apply를 거부합니다.
  *   - `mgr.beginRequest()`/`end()`로 감쌉니다(S12). **시간 제한이 없습니다**: `/api/apply`는 LOCK을 잡은 채
@@ -25,7 +25,7 @@ import {
   parsePost,
   parseStatus,
 } from '../shared/schema'
-import type { ApiError, ApiResult, AppMode, ConfigView, Parsed, PingView, PostView, StatusView } from '../shared/schema'
+import type { ApiError, ApiResult, AppMode, ConfigView, Location, Parsed, PingView, PostView, StatusView } from '../shared/schema'
 import type { SidecarConnection } from './sidecarManager'
 
 export const GET_TIMEOUT_MS = 10_000
@@ -131,6 +131,11 @@ export interface ApiProxyOptions {
   readonly getTimeoutMs?: number
   /** apply를 막아야 하면 이유(사람이 읽는 문장)를, 아니면 undefined (S16 섞인 상태 등) */
   readonly applyBlockedReason?: () => string | undefined
+  /**
+   * POST가 사이드카로 나갈 때마다 부름(진행 표시용, M4). 돌려준 함수는 응답·실패 뒤에 부릅니다.
+   * 경과 시간과 ping 결과로 "응답 대기"와 "응답 없음"을 구분하는 데 씁니다(appState).
+   */
+  readonly onPost?: (op: PostOp) => (() => void) | undefined
 }
 
 const fail = (kind: ApiError['kind'], message: string, extra: Partial<ApiError> = {}): { ok: false; error: ApiError } => ({
@@ -182,9 +187,15 @@ export class ApiProxy {
   }
 
   /**
-   * 허용 목록의 POST. M3에서는 IPC로 노출하지 않습니다(쓰기 IPC는 M4). 규칙(S15·S19①·S16)은 여기서 고정합니다.
+   * 허용 목록의 POST. 규칙(S15·S19①·S16)은 여기서 고정합니다.
+   *
+   * S15 (M4): `apply`가 409(`needs_confirm`)를 받았고 `opts.confirmCopy`(main의 **네이티브** 확인)가 주어지면,
+   * 서버가 409에 담아 보낸 `location`의 base·live를 보여 확인받은 뒤에만 그 값으로 `confirm_copy`를 붙여 **한 번** 다시
+   * 보냅니다. 취소하면 아무것도 더 보내지 않고 `cancelled`. 다시 보낸 것도 409면(그사이 위치가 바뀜) 묻지 않고
+   * `needs-confirm`으로 끝냅니다(무한 반복 없음). `confirmCopy` 없이 부르면 M3처럼 `needs-confirm`만 돌려줍니다.
+   * renderer가 보낸 `confirm_copy`는 이와 상관없이 항상 지웁니다.
    */
-  async post(op: PostOp, payload: unknown): Promise<ApiResult<PostView>> {
+  async post(op: PostOp, payload: unknown, opts: PostOptions = {}): Promise<ApiResult<PostView>> {
     if (!Object.hasOwn(POST_OPS, op)) return fail('unknown-op', '허용되지 않은 작업입니다')
     // S19①: live-readonly는 payload를 보기도 전에, 사이드카에 닿기 전에 거부합니다.
     if (this.#opts.mode === 'live-readonly') {
@@ -196,9 +207,25 @@ export class ApiProxy {
     }
     const clean = sanitizePayload(payload)
     if (!clean) return fail('bad-request', '요청 형식이 올바르지 않습니다')
-    const body = JSON.stringify(clean)
-    if (Buffer.byteLength(body) > MAX_POST_BODY) return fail('bad-request', '요청이 너무 큽니다')
 
+    const first = await this.#send(op, clean)
+    const loc = !first.ok && first.error.kind === 'needs-confirm' ? first.error.location : undefined
+    if (op !== 'apply' || !loc || !opts.confirmCopy) return first
+    let confirmed: boolean
+    try {
+      confirmed = await opts.confirmCopy(loc)
+    } catch {
+      confirmed = false // 대화상자 오류는 취소로 봅니다(fail-closed)
+    }
+    if (!confirmed) return fail('cancelled', '복사본 적용을 취소했습니다. 아무것도 바뀌지 않았습니다')
+    // 서버가 409에 담아 보낸 값 그대로(apply_confirmed가 base·live를 정확히 비교, :215-218). renderer 값은 쓰지 않음.
+    return this.#send(op, { ...clean, confirm_copy: { base: loc.base, live: [...loc.live] } })
+  }
+
+  /** POST 한 번. begin/end(S12)와 관찰자(진행 표시)를 짝 맞춰 부릅니다. 409는 needs-confirm으로 바꿉니다. */
+  async #send(op: PostOp, bodyObj: Record<string, unknown>): Promise<ApiResult<PostView>> {
+    const body = JSON.stringify(bodyObj)
+    if (Buffer.byteLength(body) > MAX_POST_BODY) return fail('bad-request', '요청이 너무 큽니다')
     const mgr = this.#opts.mgr
     const conn = mgr.connection
     if (!conn) return fail('not-ready', '설정 서버가 아직 준비되지 않았습니다')
@@ -207,6 +234,12 @@ export class ApiProxy {
       end = mgr.beginRequest()
     } catch {
       return fail('not-ready', '설정 서버가 아직 준비되지 않았습니다')
+    }
+    let observed: (() => void) | undefined
+    try {
+      observed = this.#opts.onPost?.(op)
+    } catch {
+      observed = undefined
     }
     let res: HttpResponse
     try {
@@ -222,6 +255,7 @@ export class ApiProxy {
       return transportFail(e)
     } finally {
       end()
+      observed?.()
     }
     const json = parseJson(res.body)
     if (!json.ok) return fail('schema', '응답 형식 오류: JSON이 아님', { httpStatus: res.status })
@@ -229,7 +263,6 @@ export class ApiProxy {
     if (!parsed.ok) return fail('schema', parsed.error, { httpStatus: res.status })
     const v = parsed.value
     if (res.status === 409 && v.needs_confirm) {
-      // M3: 확인 대화상자 없이 "확인 필요"로만 돌려줍니다. confirm_copy를 붙여 재전송하는 것은 M4(main 네이티브 확인).
       return fail('needs-confirm', '복사본에서 적용하려면 확인이 필요합니다', {
         httpStatus: 409,
         errors: v.errors,
@@ -238,6 +271,14 @@ export class ApiProxy {
     }
     return { ok: true, value: v }
   }
+}
+
+export interface PostOptions {
+  /**
+   * S15: 409를 받았을 때 main의 네이티브 확인(base·live 경로 표시). true일 때만 confirm_copy를 붙여 한 번 재전송.
+   * renderer에서 오는 값이 아니라 main이 주입합니다.
+   */
+  readonly confirmCopy?: (loc: Location) => Promise<boolean>
 }
 
 function transportFail(e: unknown): { ok: false; error: ApiError } {

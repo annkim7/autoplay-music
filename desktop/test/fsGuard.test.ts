@@ -2,7 +2,19 @@
  * 안전 규칙 S20: main의 파일 쓰기는 fsGuard로만, 허용 루트(모드별 userData·.dev-home·임시 폴더) 안에만.
  * 임시 폴더만 씁니다.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  fchmodSync,
+  fstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -54,6 +66,141 @@ describe('fsGuard (S20)', () => {
     g.mkdir(join(raw, 'a'))
     expect(existsSync(join(raw, 'a'))).toBe(true)
     expect(g.roots[0]).toBe(realpathNearest(raw))
+  })
+
+  it('removeTree (M4 백업 정리): 루트 안 폴더만, 루트 자체·링크·파일·루트 밖은 거부', () => {
+    const root = tempRoot('autoplay-jazz-fsguard-rm-')
+    const allowed = join(root, 'userData')
+    const outside = join(root, 'outside')
+    mkdirSync(join(allowed, 'backups', 'old', 'inner'), { recursive: true })
+    mkdirSync(outside)
+    const g = new FsGuard([allowed])
+    g.writeFile(join(allowed, 'backups', 'file.txt'), 'x')
+    symlinkSync(outside, join(allowed, 'backups', 'link'))
+    // 안쪽 링크는 따라가지 않고 링크만 지워짐
+    symlinkSync(outside, join(allowed, 'backups', 'old', 'inner', 'to-outside'))
+    g.writeFile(join(allowed, 'backups', 'old', 'keep.txt'), 'y')
+    new FsGuard([outside]).writeFile(join(outside, 'precious.txt'), 'z')
+
+    expect(() => g.removeTree(allowed)).toThrow(/루트 자체/)
+    expect(() => g.removeTree(join(allowed, 'backups', 'link'))).toThrow(/S20/)
+    expect(() => g.removeTree(join(allowed, 'backups', 'file.txt'))).toThrow(/폴더만/)
+    expect(() => g.removeTree(outside)).toThrow(/S20/)
+    g.removeTree(join(allowed, 'backups', 'old'))
+    expect(existsSync(join(allowed, 'backups', 'old'))).toBe(false)
+    expect(readFileSync(join(outside, 'precious.txt'), 'utf8')).toBe('z')
+    expect(existsSync(join(allowed, 'backups', 'link'))).toBe(true)
+  })
+
+  it('mode 없이 부르면 예전 그대로 (기본 권한, 다른 호출자 회귀 없음)', () => {
+    const root = tempRoot('autoplay-jazz-fsguard-nomode-')
+    const g = new FsGuard([root])
+    const old = process.umask(0o022)
+    try {
+      g.mkdir(join(root, 'a', 'b'))
+      g.writeFile(join(root, 'a', 'b', 'f.txt'), 'x')
+      expect(statSync(join(root, 'a')).mode & 0o777).toBe(0o755)
+      expect(statSync(join(root, 'a', 'b')).mode & 0o777).toBe(0o755)
+      expect(statSync(join(root, 'a', 'b', 'f.txt')).mode & 0o777).toBe(0o644)
+      g.writeFile(join(root, 'a', 'b', 'f.txt'), 'y') // 덮어쓰기도 그대로
+      expect(readFileSync(join(root, 'a', 'b', 'f.txt'), 'utf8')).toBe('y')
+    } finally {
+      process.umask(old)
+    }
+  })
+
+  it('mode·chmod (M4 백업 권한): umask가 느슨해도 정확한 값, 조상 권한 유지, 링크·허용 루트 밖·특수 비트 거부', () => {
+    const root = tempRoot('autoplay-jazz-fsguard-mode-')
+    const allowed = join(root, 'userData')
+    const outside = join(root, 'outside')
+    mkdirSync(outside)
+    const g = new FsGuard([allowed])
+    const old = process.umask(0o000)
+    try {
+      // 조상(userData, x)은 기본 권한(umask 0이면 0777), 마지막 폴더만 0700
+      g.mkdir(join(allowed, 'x', 'backups'), { mode: 0o700 })
+      expect(statSync(join(allowed, 'x', 'backups')).mode & 0o777).toBe(0o700)
+      expect(statSync(join(allowed, 'x')).mode & 0o777).toBe(0o777)
+      expect(statSync(allowed).mode & 0o777).toBe(0o777)
+      // 이미 있는 0755 폴더도 0700으로 낮춤
+      mkdirSync(join(allowed, 'old'), { mode: 0o755 })
+      g.mkdir(join(allowed, 'old'), { mode: 0o700 })
+      expect(statSync(join(allowed, 'old')).mode & 0o777).toBe(0o700)
+      // 파일: 새로 만들 때도, 이미 0644로 있던 파일을 덮어쓸 때도 0600
+      g.writeFile(join(allowed, 'old', 'a.json'), '{}', { mode: 0o600 })
+      expect(statSync(join(allowed, 'old', 'a.json')).mode & 0o777).toBe(0o600)
+      writeFileSync(join(allowed, 'old', 'b.json'), 'x', { mode: 0o644 })
+      g.writeFile(join(allowed, 'old', 'b.json'), 'yy', { mode: 0o600 })
+      expect(statSync(join(allowed, 'old', 'b.json')).mode & 0o777).toBe(0o600)
+      expect(readFileSync(join(allowed, 'old', 'b.json'), 'utf8')).toBe('yy')
+      // 바이너리 데이터도 그대로
+      g.writeFile(join(allowed, 'old', 'c.bin'), new Uint8Array([0, 1, 2, 255]), { mode: 0o600 })
+      expect([...readFileSync(join(allowed, 'old', 'c.bin'))]).toStrictEqual([0, 1, 2, 255])
+
+      // 거부: 링크(파일·폴더 링크 모두, 대상 권한은 그대로), 허용 루트 밖, 특수 비트, 폴더 자리에 파일
+      writeFileSync(join(outside, 'target.txt'), 't', { mode: 0o644 })
+      symlinkSync(join(outside, 'target.txt'), join(allowed, 'link.txt'))
+      symlinkSync(outside, join(allowed, 'dirlink'))
+      expect(() => g.chmod(join(allowed, 'link.txt'), 0o600)).toThrow(/S20/)
+      expect(() => g.writeFile(join(allowed, 'link.txt'), 'x', { mode: 0o600 })).toThrow(/S20/)
+      expect(() => g.mkdir(join(allowed, 'dirlink'), { mode: 0o700 })).toThrow(/S20/)
+      expect(() => g.chmod(join(allowed, 'dirlink'), 0o700)).toThrow(/S20/)
+      expect(statSync(join(outside, 'target.txt')).mode & 0o777).toBe(0o644)
+      expect(statSync(outside).mode & 0o777).not.toBe(0o700)
+      expect(() => g.chmod(join(outside, 'target.txt'), 0o600)).toThrow(/S20/)
+      expect(() => g.chmod(join(allowed, 'old'), 0o4755)).toThrow(/0o777/)
+      expect(() => g.mkdir(join(allowed, 'old', 'a.json'), { mode: 0o700 })).toThrow(/폴더가 아닌/)
+      expect(statSync(join(allowed, 'old', 'a.json')).mode & 0o777).toBe(0o600)
+    } finally {
+      process.umask(old)
+    }
+  })
+
+  it('권한 적용(fchmod) 실패 주입: 방금 만든 폴더·파일만 지우고 예외, 이미 있던 것은 그대로 (리뷰 1)', () => {
+    const root = tempRoot('autoplay-jazz-fsguard-fail-')
+    const g = new FsGuard([root], {
+      fchmod: () => {
+        throw new Error('EPERM: fchmod 주입')
+      },
+    })
+    // 새 폴더: 지워짐
+    expect(() => g.mkdir(join(root, 'new-dir'), { mode: 0o700 })).toThrow(/주입/)
+    expect(existsSync(join(root, 'new-dir'))).toBe(false)
+    // 이미 있던 폴더: 지우지 않음(안 내용도 그대로)
+    mkdirSync(join(root, 'old-dir'))
+    writeFileSync(join(root, 'old-dir', 'keep.txt'), 'k')
+    expect(() => g.mkdir(join(root, 'old-dir'), { mode: 0o700 })).toThrow(/주입/)
+    expect(readFileSync(join(root, 'old-dir', 'keep.txt'), 'utf8')).toBe('k')
+    // 새 파일: 지워짐
+    expect(() => g.writeFile(join(root, 'new.json'), '{}', { mode: 0o600 })).toThrow(/주입/)
+    expect(existsSync(join(root, 'new.json'))).toBe(false)
+    // 이미 있던 파일: 지우지 않고 내용도 그대로(권한 적용이 잘라 내기·쓰기보다 먼저라서)
+    writeFileSync(join(root, 'old.json'), 'old-content')
+    expect(() => g.writeFile(join(root, 'old.json'), 'new', { mode: 0o600 })).toThrow(/주입/)
+    expect(readFileSync(join(root, 'old.json'), 'utf8')).toBe('old-content')
+    // mode 없는 경로는 fchmod를 쓰지 않으므로 그대로 동작
+    g.writeFile(join(root, 'plain.txt'), 'p')
+    g.mkdir(join(root, 'plain-dir'))
+    expect(readFileSync(join(root, 'plain.txt'), 'utf8')).toBe('p')
+  })
+
+  it('기존 파일 덮어쓰기: 권한(fchmod)을 먼저 좁힌 뒤 잘라 내고 씀 (리뷰 3)', () => {
+    const root = tempRoot('autoplay-jazz-fsguard-order-')
+    const seen: Array<{ size: number; mode: number }> = []
+    const g = new FsGuard([root], {
+      fchmod: (fd, mode) => {
+        // fchmod 시점의 파일 상태: 아직 잘라 내기 전(옛 내용 크기)이어야 함
+        seen.push({ size: fstatSync(fd).size, mode: fstatSync(fd).mode & 0o777 })
+        fchmodSync(fd, mode)
+      },
+    })
+    const p = join(root, 'b.json')
+    writeFileSync(p, 'old-content-xyz', { mode: 0o644 })
+    chmodSync(p, 0o644)
+    g.writeFile(p, 'new', { mode: 0o600 })
+    expect(seen).toStrictEqual([{ size: 'old-content-xyz'.length, mode: 0o644 }])
+    expect(readFileSync(p, 'utf8')).toBe('new')
+    expect(statSync(p).mode & 0o777).toBe(0o600)
   })
 
   it('루트가 / 거나 상대경로·..면 만들 때 거부', () => {

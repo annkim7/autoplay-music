@@ -21,6 +21,8 @@ export class HealthMonitor {
   readonly #clock: Clock
   readonly #intervalMs: number
   readonly #log: (s: string) => void
+  readonly #onResult: ((alive: boolean) => void) | undefined
+  readonly #isBusy: (() => boolean) | undefined
   #timer: unknown
   #inFlight = false
   #running = false
@@ -32,9 +34,21 @@ export class HealthMonitor {
     clock?: Clock
     intervalMs?: number
     log?: (s: string) => void
+    /**
+     * ping 결과마다 부름(M4). POST 진행 중에도 ping은 계속되므로(상태는 ready, GET은 LOCK 밖) 앱 상태가 이 값으로
+     * "응답 대기(살아 있음)"와 "응답 없음(멈춤 의심)"을 구분합니다. 재시작 여부는 여전히 관리자가 정합니다(바쁘면 안 함).
+     */
+    onResult?: (alive: boolean) => void
+    /**
+     * true면 ping이 실패해도 재시작을 요청하지 않음(M4 리뷰 1). 관리자의 "바쁨"(POST가 나가 있음)보다 넓은
+     * 쓰기 세션(WriteFlow.running)을 넘깁니다.
+     */
+    isBusy?: () => boolean
   }) {
     this.#mgr = opts.mgr
     this.#ping = opts.ping
+    this.#onResult = opts.onResult
+    this.#isBusy = opts.isBusy
     this.#clock = opts.clock ?? {
       now: () => Date.now(),
       setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -80,7 +94,17 @@ export class HealthMonitor {
     } finally {
       this.#inFlight = false
     }
+    try {
+      this.#onResult?.(alive)
+    } catch {
+      // 표시용 콜백 오류는 헬스체크에 영향 없음
+    }
     if (alive || !this.#running || this.#mgr.status.state !== 'ready') return
+    if (this.#isBusy?.()) {
+      // 쓰기 세션 중(확인 대화상자·백업·409 확인 대기 등 POST 밖 구간 포함)에는 재시작하지 않습니다.
+      this.#log('health: ping 실패 — 적용 세션 진행 중이라 재시작하지 않습니다')
+      return
+    }
     const restarted = this.#mgr.requestRestart()
     this.#log(restarted ? 'health: ping 실패 — 사이드카를 다시 띄웁니다' : 'health: ping 실패 — POST 진행 중이라 재시작하지 않습니다')
   }
