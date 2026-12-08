@@ -1,6 +1,6 @@
 # Autoplay Jazz 데스크톱 앱 (`desktop/`)
 
-Electron + React(TypeScript) 앱입니다. 기존 `jazz_settings.py`를 고치지 않고 사이드카로 감싸는 구조이며, 설계는 [ADR 목록](../docs/adr/README.md)과 [안전 규칙](../docs/desktop/safety-rules.md)에 있습니다. 지금은 **M1(골격)** 단계로, 빈 창만 뜹니다.
+Electron + React(TypeScript) 앱입니다. 기존 `jazz_settings.py`를 고치지 않고 사이드카로 감싸는 구조이며, 설계는 [ADR 목록](../docs/adr/README.md)과 [안전 규칙](../docs/desktop/safety-rules.md)에 있습니다. 지금은 **M2a(사이드카와 안전장치)** 단계입니다. 창은 아직 비어 있고, 사이드카는 테스트와 수동 실행으로만 씁니다(앱이 띄우는 것은 M2b).
 
 ## 실행
 
@@ -51,7 +51,72 @@ npm run dev      # 개발 창 (Electron 바이너리는 첫 실행 때 내려받
 안전 규칙 S4의 시점은 `M1(워크플로 grep·HOME 격리) · M2a(PATH 첫 항목 fakebin)`입니다(2026-12-07 승인).
 
 - **M1:** `test/setup.ts`가 테스트마다 `HOME`을 임시 폴더로 바꾸고, `test/env.test.ts`가 이를 단언합니다. 워크플로에 실제 시스템 명령 이름이 없는지는 CI와 `workflows.test.ts`가 확인합니다.
-- **M2a:** PATH 첫 항목이 `desktop/dev/fakebin`인지 단언합니다. `dev/fakebin`이 M2a 산출물이기 때문입니다.
+- **M2a:** `test/setup.ts`가 PATH를 `desktop/dev/fakebin:/usr/bin:/bin`으로 바꾸고, `test/env.test.ts`가 첫 항목이 fakebin인지, 가짜로 바꿔야 하는 명령 3개가 PATH에서 fakebin 것이 먼저 찾아지는지 단언합니다(실행하지 않고 파일만 확인).
+
+## 사이드카 (M2a)
+
+`python/sidecar.py`가 기존 `jazz_settings.py`를 import해 **임의 포트**로 띄우고, 접속 정보를 stdout JSON 한 줄로 알립니다([ADR-0001](../docs/adr/0001-electron-python-communication.md)). Python 3.9 표준 라이브러리만 씁니다.
+
+```bash
+# 저장소 루트에서. sandbox 대상 폴더 준비(코드 파일 복사, 예제 데이터는 없을 때만)
+/usr/bin/python3 desktop/dev/prepare_dev_home.py
+
+# sandbox로 사이드카 수동 실행 (env는 ADR-0002 3절 표 그대로, 상속 없음). Ctrl+D(stdin EOF)로 종료
+env -i HOME="$PWD/desktop/.dev-home" PATH="$PWD/desktop/dev/fakebin:/usr/bin:/bin" \
+  LOGNAME=jazzdev USER=jazzdev LANG=en_US.UTF-8 \
+  /usr/bin/python3 -I -B desktop/python/sidecar.py \
+  --sandbox --fakebin "$PWD/desktop/dev/fakebin" --base "$PWD/desktop/.dev-home/scripts"
+```
+
+핸드셰이크 줄에는 토큰이 들어 있으므로 화면 녹화·로그에 남기지 마세요(S21).
+
+| 항목 | 내용 |
+|---|---|
+| 인자 | `--sandbox --fakebin <dir> --base <dir>` 또는 `--live --base <dir>`, 선택 `--readonly`. `--sandbox`·`--live` 중 **정확히 하나** |
+| 종료 코드 | `0` stdin EOF로 정상 종료 · `10` 구버전 설치본(`location`·`apply_confirmed`·`H` 등 없음) · `20` sandbox 안전장치 실패(import 전·후) · `21` 인자 오류(모드 없음, **둘 다 줌**, `--base` 없음·폴더 아님, sandbox에 `--fakebin` 없음, live에 `--fakebin` 있음, 모르는 인자·중복) |
+| import 전 검사 (sandbox) | HOME≠실제 홈, `launchctl`·`pmset`·`osascript`가 모두 `--fakebin` 안, `--base`≠실제 `~/scripts`, `LOGNAME`·`USER`=`jazzdev`. HOME·`--fakebin`·찾은 명령·`--base`는 realpath 기준(링크·끝의 `/`로 빠져나가지 않음). 실제 홈은 `pwd`에서만 읽고 바꾸는 훅이 없음. **실제 `~/scripts`는 경로 문자열로만** 만들고 stat·realpath하지 않음(아래 "알려진 한계") |
+| import 후 검사 (sandbox) | `j.AGENTS`가 HOME 아래, `j.PREFIX == "com.jazzdev.jazz."` |
+| 핸드셰이크 | `{"port", "token", "base", "pid", "location", "mode", "readonly"}` 한 줄. 그 뒤 stdout에는 아무것도 쓰지 않음. 토큰은 stderr에 쓰지 않음 |
+| `--readonly` | `ReadOnlyH(j.H)`가 경로·토큰과 상관없이 **모든 POST를 403**. GET은 그대로(S19②) |
+| 포트 | 항상 `127.0.0.1:0`. 8765에 붙거나 그 포트를 쓰지 않음. `j.PORT`만 실제 포트로 덮어씀(유일한 예외 R2) |
+| 수명 | stdin이 EOF가 되면 서버를 끄고 종료 0. **stdin을 `/dev/null`로 주면 바로 끝납니다**(main은 파이프로 연결해야 함) |
+
+### 알려진 한계 (M2a 리뷰)
+
+| # | 한계 | 남는 영향 | 막는 다른 겹 / 결정 |
+|---|---|---|---|
+| 1 | 실제 `~/scripts`가 심볼릭 링크(대상 X)이면 sandbox에서 `--base=X`가 import 전 검사 3을 통과 | launchd·pmset·실제 라벨은 HOME·PATH·LOGNAME 검사가 막음. 하지만 X의 `alarms.json`이 바뀌고, **409 확인 후 적용하면 `X/alarms/<id>.conf`가 다시 쓰이거나 지워짐** → 실제 예약은 그대로 `X/jazz.sh`를 실행하고 그 conf를 읽으므로(`jazz.sh:29`) 실제 알람의 검색어·볼륨·종료·켜짐이 바뀌거나 실패할 수 있음. `/api/test`는 `X/jazz.sh`를 sandbox env로 실행 | 적용은 409 확인을 거쳐야 함. 실제 `~/scripts`는 stat하지 않는 것이 현재 규칙. 닫는 방법은 남경 님 결정(A: 런타임 realpath, B: `--base`=`$HOME/scripts` 강제) |
+| 3 | sandbox에서 `--base`가 `~/scripts`가 아닌 다른 실제 설치 폴더면 막지 않음(ADR-0002 4절 3은 `~/scripts`만 정함) | 1과 같음 | M2b `SidecarManager`가 sandbox에서 `--base`를 `<dev-home>/scripts`로만 줌(S8·S9). 사이드카에서 막을지는 결정 사항(위 B) |
+| 1′ | `prepare_dev_home.check_target`도 실제 `~/scripts`를 문자열로만 비교(같은 비대칭) | CLI에는 대상을 고르는 옵션이 없어 코드에서 `prepare(dev_home=…)`로 부를 때만 해당 | — |
+| 4 | stdin이 `/dev/null`이면 바로 종료 | 사이드카가 뜨자마자 꺼짐 | M2b가 stdin을 파이프로 연결해야 함 |
+| 6 | 서버는 `j.HOST`가 아니라 리터럴 `127.0.0.1`에 바인드 | 설치본의 `HOST`가 바뀌어도 루프백 밖으로 열리지 않음. Host 검사는 `j.HOST`·`localhost`를 그대로 씀 | ADR-0001 1절(`(j.HOST, 0)`) 문구 갱신 제안 |
+
+### 가짜 명령 `dev/fakebin/` (ADR-0002)
+
+| 명령 | 동작 |
+|---|---|
+| `launchctl` | 기록만. `print`는 113(로드 안 됨), 나머지는 0 |
+| `pmset` | 기록만. `repeat …`은 상태 파일에 저장, `-g sched`는 마지막 값을 실제 출력 형식(`wakepoweron at 7:55AM every day`, 일부 요일은 `Some days`)으로 돌려줌 |
+| `osascript` | 기록만. 관리자 `do shell script "/usr/bin/pmset repeat …"`은 **실행하지 않고** 인자만 꺼내 가짜 `pmset`에 넘김. 다른 관리자 명령은 실패(1) |
+
+- 기록 위치: `$JAZZ_FAKE_LOG`, 없으면 `desktop/.dev-home/calls.log`(fakebin 위치 기준, HOME과 무관). pmset 상태는 기록 파일 옆 `fake_pmset_repeat.txt`
+- `tests/fakebin`(기존 bash 테스트용)은 재사용하지 않고 건드리지 않습니다
+
+### `.dev-home` (S13)
+
+`dev/prepare_dev_home.py`가 `jazz.sh`·`jazz_settings.py`·`jazz_settings.html`을 `desktop/.dev-home/scripts/`로 **복사**합니다. 심볼릭 링크는 쓰지 않고, 대상에 링크가 있으면 지운 뒤 실제 파일로 바꿉니다(링크를 따라가 원본을 덮어쓰지 않게). 실제 홈·실제 `~/scripts`가 대상이면 거부합니다. `alarms.json` 예제(아침·수면 재즈)는 없을 때만 쓰고, `--reset-data`로 덮어씁니다. `.dev-home/`은 gitignore 대상입니다.
+
+### 테스트
+
+```bash
+/usr/bin/python3 -m unittest -v desktop/python/tests/test_sidecar.py   # 저장소 루트에서
+```
+
+- 사이드카는 매번 env를 처음부터 만들어 띄웁니다: 임시 HOME, `PATH=<fakebin>:/usr/bin:/bin`, `LOGNAME=USER=jazzdev`, 임시 `JAZZ_FAKE_LOG`
+- 실제 HOME·PATH·사용자를 흉내 내는 우회 시도는 `--base`를 canary 스텁으로 줍니다. 가드가 고장 나 import까지 가도 스텁이 마커만 남기고 종료 99로 끝나므로 실제 LaunchAgents를 읽지 않습니다
+- `--base`=실제 `~/scripts`는 서브프로세스로 돌리지 않고 `preflight()`를 임시 "실제 홈"으로 단위 테스트합니다
+- live 경로는 임시 폴더의 가짜 설치본으로만, 적용(POST) 없이 확인합니다
+- CI: `desktop.yml`의 `sidecar-unittest` step(저장소 루트, fakebin을 PATH 맨 앞에)
 
 개발 서버(`npm run dev`)에는 CSP가 없습니다(HMR). 확인은 `npm run build && npm run preview`로 합니다. 개발 서버 전용 완화 CSP는 **M3**에서 넣습니다(2026-12-07 승인).
 
@@ -61,10 +126,10 @@ npm run dev      # 개발 창 (Electron 바이너리는 첫 실행 때 내려받
 
 - `legacy-unchanged`: 기존 파일이 v4.0(`d48489a`)과 같은지 (S2)
 - 워크플로에 실제 시스템 명령 이름이 없는지 (S4)
+- `sidecar-unittest`: 저장소 루트에서 fakebin을 PATH 맨 앞에 두고 `test_sidecar.py` 실행 (M2a, S10·S11·S13·S19②)
 - 트리거 `paths`: `desktop/**`, 워크플로, `docs/adr/**`(`test/csp.test.ts`가 ADR-0001 원문으로 CSP를 고정하므로), 레거시 파일과 `tests/**`. `test/workflows.test.ts`가 이 목록을 고정합니다
 
 ## 다음 마일스톤
 
-- **M2a:** `desktop/python/sidecar.py`, `desktop/dev/fakebin`, `.dev-home` 준비 스크립트. 테스트 PATH 첫 항목이 fakebin인지 단언
 - **M2b:** `SidecarManager`, `safety.ts`, `spawnChild()`·`envFor()` 구현
 - 전체 계획은 [결정 기록과 마일스톤](../docs/desktop/decisions.md)

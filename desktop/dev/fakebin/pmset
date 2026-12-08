@@ -1,0 +1,44 @@
+#!/bin/bash
+# 가짜 pmset (ADR-0002, sandbox 전용). 기록만 하고 전원 설정은 바꾸지 않습니다.
+# 기록 위치: $JAZZ_FAKE_LOG, 없으면 desktop/.dev-home/calls.log
+# 반복 깨우기 상태는 기록 파일 옆 fake_pmset_repeat.txt에 둡니다.
+#   repeat wakeorpoweron <요일> <HH:MM:SS> → 상태 저장
+#   repeat cancel                          → 상태 비움
+#   -g sched                               → 마지막으로 저장한 값을 실제 pmset 출력 형식으로
+#     (jazz_settings.parse_repeat_wake가 읽는 형식: "wakepoweron at 7:55AM every day", 요일 일부는 "Some days")
+here=$(cd "$(dirname "$0")" && pwd)
+log="${JAZZ_FAKE_LOG:-$here/../../.dev-home/calls.log}"
+logdir=$(dirname "$log")
+state="$logdir/fake_pmset_repeat.txt"
+mkdir -p "$logdir"
+printf 'pmset %s\n' "$(printf '%s ' "$@" | tr '\n' ' ')" >> "$log"
+
+if [ "$1" = "repeat" ]; then
+  case "$2" in
+    cancel) : > "$state" ;;
+    wakeorpoweron|wakepoweron|wake)
+      case "$3" in *[!MTWRFSU]*|'') echo "pmset: bad days" >&2; exit 1 ;; esac
+      case "$4" in [0-2][0-9]:[0-5][0-9]:[0-5][0-9]) ;; *) echo "pmset: bad time" >&2; exit 1 ;; esac
+      printf '%s %s\n' "$3" "$4" > "$state" ;;
+    *) echo "pmset: unsupported repeat" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
+
+if [ "$1" = "-g" ] && [ "$2" = "sched" ]; then
+  [ -s "$state" ] || exit 0
+  read -r days time < "$state"
+  h=${time%%:*}; rest=${time#*:}; m=${rest%%:*}
+  h=$((10#$h)); ampm=AM
+  [ "$h" -ge 12 ] && ampm=PM
+  h12=$((h % 12)); [ "$h12" -eq 0 ] && h12=12
+  case "$days" in
+    MTWRFSU) when="every day" ;;
+    MTWRF) when="weekdays only" ;;
+    SU) when="weekends only" ;;
+    *) when="Some days" ;;
+  esac
+  printf 'Repeating power events:\n  wakepoweron at %d:%s%s %s\n' "$h12" "$m" "$ampm" "$when"
+  exit 0
+fi
+exit 0

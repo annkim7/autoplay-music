@@ -1,0 +1,31 @@
+#!/bin/bash
+# 가짜 osascript (ADR-0002, sandbox 전용). 기록만 하고 AppleScript를 실행하지 않습니다.
+# 기록 위치: $JAZZ_FAKE_LOG, 없으면 desktop/.dev-home/calls.log
+# - jazz_settings.run_admin()의 'do shell script "/usr/bin/pmset repeat …" with administrator privileges'는
+#   그 명령을 **실행하지 않고** 인자만 꺼내 같은 폴더의 가짜 pmset에 넘깁니다(상태 기록용).
+# - jazz.sh의 Brave 제어는 기록만 합니다. 새 탭 요청에는 가짜 탭 id를 돌려줍니다.
+here=$(cd "$(dirname "$0")" && pwd)
+log="${JAZZ_FAKE_LOG:-$here/../../.dev-home/calls.log}"
+mkdir -p "$(dirname "$log")"
+all=$(printf '%s ' "$@" | tr '\n' ' ')
+printf 'osascript %s\n' "$all" >> "$log"
+
+case "$all" in
+  *'do shell script "/usr/bin/pmset repeat '*)
+    cmd=$(printf '%s' "$all" | sed -n 's|.*do shell script "/usr/bin/pmset repeat \([A-Za-z0-9: ]*\)".*|\1|p')
+    # 인용 없는 확장($cmd)을 쓰지 않고 단어를 변수로 나눠 그대로 넘깁니다.
+    # run_admin()이 만드는 두 형식만 허용: "cancel" / "wakeorpoweron <요일> <HH:MM:SS>"
+    read -r w1 w2 w3 extra <<EOF
+$cmd
+EOF
+    if [ "$w1" = "cancel" ] && [ -z "$w2" ]; then
+      exec "$here/pmset" repeat cancel
+    elif [ "$w1" = "wakeorpoweron" ] && [ -n "$w3" ] && [ -z "$extra" ]; then
+      exec "$here/pmset" repeat "$w1" "$w2" "$w3"
+    fi
+    echo "fake osascript: unsupported admin command" >&2; exit 1 ;;
+  *'do shell script'*)
+    echo "fake osascript: unsupported admin command" >&2; exit 1 ;;
+  *'make new tab'*) echo "1" ;;
+esac
+exit 0

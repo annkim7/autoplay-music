@@ -1,0 +1,15 @@
+#!/bin/bash
+# 가짜 launchctl (ADR-0002, sandbox 전용). 호출을 기록만 하고 launchd에는 아무것도 하지 않습니다.
+# 기록 위치: $JAZZ_FAKE_LOG, 없으면 desktop/.dev-home/calls.log
+#   print     → 113 (로드돼 있지 않음. jazz_settings는 매번 bootout → bootstrap)
+#   list      → 빈 목록
+#   그 밖     → 0 (bootstrap이 실패하면 jazz_settings가 1초씩 3번 재시도하므로 성공으로 둠)
+here=$(cd "$(dirname "$0")" && pwd)
+log="${JAZZ_FAKE_LOG:-$here/../../.dev-home/calls.log}"
+mkdir -p "$(dirname "$log")"
+printf 'launchctl %s\n' "$(printf '%s ' "$@" | tr '\n' ' ')" >> "$log"
+case "$1" in
+  print) echo "Could not find service \"$2\" (fake launchctl)" >&2; exit 113 ;;
+  list) printf 'PID\tStatus\tLabel\n' ;;
+esac
+exit 0

@@ -25,6 +25,16 @@ describe('.github/workflows', () => {
     )
     expect(y).toMatch(/name: legacy-unchanged\s+working-directory: \$\{\{ github\.workspace \}\}/)
   })
+
+  it('M2a: desktop.yml이 저장소 루트에서 fakebin을 PATH 맨 앞에 두고 사이드카 unittest를 실행', () => {
+    const y = readFileSync(resolve(wfDir, 'desktop.yml'), 'utf8')
+    const step = /- name: sidecar-unittest\n((?: {8}.*\n)+)/.exec(y)?.[1] ?? ''
+    expect(step).toMatch(/^ {8}working-directory: \$\{\{ github\.workspace \}\}$/m)
+    expect(step).toContain('export PATH="$GITHUB_WORKSPACE/desktop/dev/fakebin:$PATH"')
+    expect(step).toContain('python3 -m unittest -v desktop/python/tests/test_sidecar.py')
+    // PATH 설정이 unittest 실행보다 먼저
+    expect(step.indexOf('export PATH=')).toBeLessThan(step.indexOf('python3 -m unittest'))
+  })
 })
 
 describe('desktop.yml 트리거 paths', () => {
