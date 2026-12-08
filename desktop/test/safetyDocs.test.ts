@@ -1,0 +1,42 @@
+/**
+ * docs/desktop/safety-rules.md 표의 M2b 테스트 이름이 실제 테스트로 있는지 확인합니다.
+ * 규칙 문서의 "테스트 이름 후보"가 검증 계약이므로(체크 표시만으로 완료라고 하지 않기 위해), 문서나 테스트
+ * 한쪽 이름만 바뀌면 실패합니다. 그래서 desktop.yml 트리거 paths에 `docs/desktop/**`가 있습니다.
+ *
+ * 표를 통째로 파싱하지 않고 M2b가 구현한 (규칙, 파일, 이름) 목록을 여기 둡니다. 빠진 것:
+ * - S1 `globalSetup › realSystemUntouched`: 비교 함수만 만들고 실제 경로 배선은 하지 않음(남경 님 결정 사항)
+ * - S16 `liveLocation.test.ts › mixed dirs block apply`: M3
+ * - S11 `test_sidecar.py › …`: M2a(unittest)
+ */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+const doc = readFileSync(resolve(__dirname, '../../docs/desktop/safety-rules.md'), 'utf8')
+const rows = doc.split('\n').filter((l) => l.startsWith('| **S'))
+
+const M2B: Array<[rule: string, file: string, name: string]> = [
+  ['S5', 'safety.test.ts', 'defaults to sandbox when unpackaged'],
+  ['S6', 'safety.test.ts', 'forces sandbox when env=live and unpackaged'],
+  ['S7', 'proc.test.ts', 'every spawn goes through spawnChild'],
+  ['S8', 'proc.test.ts', 'envFor(sandbox) is exact'],
+  ['S8', 'proc.test.ts', 'does not inherit process.env'],
+  ['S9', 'sidecarManager.test.ts', 'rejects spawn without --sandbox'],
+  ['S11', 'sidecarManager.test.ts', 'no restart on exit 10/20/21'],
+  ['S12', 'sidecarManager.test.ts', 'no restart while POST in flight'],
+  ['S12', 'sidecarManager.test.ts', 'no orphans after quit'],
+  ['S16', 'sidecarManager.test.ts', 'live handshake base mismatch stops sidecar'],
+  ['S19', 'proc.test.ts', 'live-readonly refuses jazz.sh'],
+  ['S21', 'sidecar.test.ts', 'token never logged'],
+]
+
+describe('safety-rules.md의 M2b 테스트 이름', () => {
+  it.each(M2B)('%s: %s › %s', (rule, file, name) => {
+    const row = rows.find((r) => r.startsWith(`| **${rule}** |`))
+    expect(row, `${rule} 행`).toBeDefined()
+    expect(row).toContain(`› ${name}\``)
+    expect(row).toContain(`${file} ›`)
+    const src = readFileSync(resolve(__dirname, file), 'utf8')
+    expect(src, `${file}에 it('${name}')`).toContain(`'${name}'`)
+  })
+})

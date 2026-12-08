@@ -7,6 +7,8 @@ on:
       - '.github/workflows/**'
       # test/csp.test.ts가 ADR-0001 원문으로 CSP를 고정하므로 ADR만 바뀌어도 돌립니다.
       - 'docs/adr/**'
+      # test/safetyDocs.test.ts가 안전 규칙 표의 테스트 이름과 실제 테스트를 맞춰 보므로 규칙 문서만 바뀌어도 돌립니다.
+      - 'docs/desktop/**'
       - 'jazz.sh'
       - 'jazz_settings.py'
       - 'jazz_settings.html'
@@ -19,6 +21,8 @@ on:
       - '.github/workflows/**'
       # test/csp.test.ts가 ADR-0001 원문으로 CSP를 고정하므로 ADR만 바뀌어도 돌립니다.
       - 'docs/adr/**'
+      # test/safetyDocs.test.ts가 안전 규칙 표의 테스트 이름과 실제 테스트를 맞춰 보므로 규칙 문서만 바뀌어도 돌립니다.
+      - 'docs/desktop/**'
       - 'jazz.sh'
       - 'jazz_settings.py'
       - 'jazz_settings.html'

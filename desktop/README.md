@@ -1,6 +1,6 @@
 # Autoplay Jazz 데스크톱 앱 (`desktop/`)
 
-Electron + React(TypeScript) 앱입니다. 기존 `jazz_settings.py`를 고치지 않고 사이드카로 감싸는 구조이며, 설계는 [ADR 목록](../docs/adr/README.md)과 [안전 규칙](../docs/desktop/safety-rules.md)에 있습니다. 지금은 **M2a(사이드카와 안전장치)** 단계입니다. 창은 아직 비어 있고, 사이드카는 테스트와 수동 실행으로만 씁니다(앱이 띄우는 것은 M2b).
+Electron + React(TypeScript) 앱입니다. 기존 `jazz_settings.py`를 고치지 않고 사이드카로 감싸는 구조이며, 설계는 [ADR 목록](../docs/adr/README.md)과 [안전 규칙](../docs/desktop/safety-rules.md)에 있습니다. 지금은 **M2b(사이드카 관리자)** 단계입니다. 창은 아직 비어 있고, 개발 실행에서는 앱이 sandbox 사이드카를 띄우기만 합니다(화면·IPC 연결은 M3).
 
 ## 실행
 
@@ -29,12 +29,12 @@ npm run dev      # 개발 창 (Electron 바이너리는 첫 실행 때 내려받
 - CSP(`src/shared/csp.ts`, ADR-0001 6절 원문): 빌드된 `index.html`에 meta 태그로 들어갑니다(주 경로). 개발 서버가 아닐 때는 응답 헤더로도 붙이지만, `file://`에서 이 훅이 불리는지는 아직 확인 전입니다(M4 E2E/M7). **개발 서버(`npm run dev`)에는 CSP가 없습니다**(HMR의 inline 프리앰블·웹소켓 때문). CSP 확인은 `npm run build && npm run preview`로 하고, DevTools 콘솔에 CSP 경고가 0건인지 봅니다
 - IPC는 발신 프레임이 앱 페이지일 때만 응답합니다. preload는 `window.jazz.getVersion()` 하나만 노출합니다
 - Electron Fuses 값은 `src/shared/fuses.ts`에 고정돼 있고, 바이너리에 적용하는 것은 패키징(M7)에서 합니다
-- 자식 프로세스는 `src/main/proc.ts`의 `spawnChild()`로만 실행합니다(S7). 본문은 M2b에서 구현합니다. 자세한 내용은 아래 "S7 lint의 범위"
+- 자식 프로세스는 `src/main/proc.ts`의 `spawnChild()`로만 실행합니다(S7). 자세한 내용은 아래 "S7 lint의 범위"와 "사이드카 관리자 (M2b)"
 - 개발 실행의 `userData`는 `desktop/.dev-home/userData`로 분리됩니다(gitignore)
 
 ## S7 lint의 범위
 
-**lint는 실수 방지, M2b의 스파이 테스트가 우회 방지입니다.** 정적 분석은 런타임에 만든 값이나 `eslint-disable`을 완전히 막지 못하므로, 본 방어선은 M2b의 `proc.test.ts › every spawn goes through spawnChild`(child_process를 스파이로 감싸 호출 출처 확인)입니다.
+**lint는 실수 방지, 스파이 테스트가 우회 방지입니다.** 정적 분석은 런타임에 만든 값이나 `eslint-disable`을 완전히 막지 못하므로, 본 방어선은 `proc.test.ts › every spawn goes through spawnChild`(M2b, child_process를 `vi.mock`으로 감싸 호출 스택의 바로 위 프레임이 `proc.ts`인지 확인)입니다.
 
 | 묶음 | 막는 것 | `proc.ts` |
 |---|---|---|
@@ -123,6 +123,109 @@ env -i HOME="$PWD/desktop/.dev-home" PATH="$PWD/desktop/dev/fakebin:/usr/bin:/bi
 
 개발 서버(`npm run dev`)에는 CSP가 없습니다(HMR). 확인은 `npm run build && npm run preview`로 합니다. 개발 서버 전용 완화 CSP는 **M3**에서 넣습니다(2026-12-07 승인).
 
+## 사이드카 관리자 (M2b)
+
+### 구조
+
+| 파일 | 하는 일 |
+|---|---|
+| `src/main/proc.ts` | `envFor(mode, ctx)`·`spawnChild(mode, cmd, args, {ctx, stdio})`. **이 파일만** `child_process`를 씁니다(S7). env는 허용 키만 만들어 넘기고 `process.env`를 물려주지 않습니다(S8). 명령은 절대경로만, shell 없음, cwd는 env의 HOME. `live`는 `ctx.packaged`일 때만, `live-readonly`에서는 명령·인자 중 이름이 `jazz.sh`(대소문자 무시: macOS 기본 볼륨에서 `Jazz.sh`도 같은 파일)인 것이 있으면 거부(S19③). electron을 import하지 않습니다 |
+| `src/main/safety.ts` | 순수 함수. `resolveMode()`(S5·S6), `buildSidecarLaunch()`(ADR-0002 3절 표의 인자와 env 재료), `expectedHandshakeMode()` |
+| `src/main/sidecarManager.ts` | `SidecarManager`: 실행·핸드셰이크 검증·재시작·정지·POST 진행 표시. 시계·타이머·realpath·spawn 함수 주입 가능(기본값은 실제 시계와 `spawnChild`) |
+| `src/main/index.ts` | 최소 배선: 모드가 sandbox일 때만 `.dev-home`·`dev/fakebin`으로 사이드카를 띄우고, `before-quit`에서 정리. live 계열은 기대 설치 위치를 정하는 M3(`liveLocation`)까지 띄우지 않음 |
+
+env 키(ADR-0002 3절): sandbox는 `HOME`·`PATH`·`LOGNAME`·`USER`·`LANG` 5개, 가짜 명령 기록 위치를 줄 때만 `JAZZ_FAKE_LOG`가 더해져 6개(sandbox 전용, live 계열에서 주면 예외). 표에 없는 키이므로 문서 반영을 제안해 두었습니다.
+
+**HOME과 `--base`는 같은 문자열에서.** `buildSidecarLaunch('sandbox')`는 dev-home을 문자열로만 정규화(끝의 `/`·`.`·`//` 접기, 링크는 풀지 않음)한 값 `<H>` 하나로 `HOME=<H>`, `--base <H>/scripts`를 만듭니다. 한쪽만 realpath하면 `/private` 접두나 대소문자 차이로 사이드카 검사 3(옵션 B)이 종료 20을 냅니다.
+
+### 모드 판정 (`resolveMode`)
+
+| `app.isPackaged` | `JAZZ_DESKTOP_MODE` | 결과 |
+|---|---|---|
+| false | 없음·`sandbox` | `sandbox` (S5) |
+| false | `live-readonly` | `live-readonly` |
+| false | `live`·그 밖의 값 | **`sandbox`로 강제** (S6, 이유를 경고로 남김) |
+| true | 없음·`live` | `live` |
+| true | `live-readonly` | `live-readonly` |
+| true | `sandbox`·그 밖의 값 | `live-readonly`로 낮춤 (배포본에는 fakebin·dev-home이 없음, S14) |
+
+### 상태와 종료 코드
+
+| 상태 | 뜻 |
+|---|---|
+| `idle` → `starting` | 띄움. stdout 첫 줄 핸드셰이크를 10초 기다림 |
+| `ready` | 핸드셰이크 검증 통과. `connection`(port·base·pid·location, 토큰은 `authHeaders()`로만)을 씀 |
+| `backoff` | 비정상 종료 뒤 재시작 대기(`retryInMs`). `diedDuringRequest`가 참이면 적용 중 사망 → 다시 뜬 뒤 dirty·launchd_broken 확인(M3) |
+| `stopping` → `stopped` | 정지 중 / 정지됨. POST 진행 중이면 `stopping`에서 끝나길 기다림 |
+| `failed` | 재시작하지 않음. `reason`으로 구분 |
+
+| 종료·실패 | `reason` | 재시작 | 표시 |
+|---|---|---|---|
+| 종료 10 | `old-install` | 안 함 | 설치본이 구버전 |
+| 종료 20 | `safety-failed` | 안 함 | **sandbox 안전장치 실패**(사용 오류가 아님). `stderrTail`에 어느 검사인지. sandbox `--base`가 폴더가 아님(dev-home 미준비)도 여기 |
+| 종료 21 | `usage` | 안 함 | 인자 오류(main의 버그) |
+| 핸드셰이크 키 누락·타입 오류·모르는 키·JSON 아님·pid 불일치·mode/readonly 불일치 | `handshake-invalid` | 안 함 | 자식 정리 |
+| 핸드셰이크 base 불일치 | `base-mismatch` | 안 함 | sandbox: 넘긴 `--base`의 realpath와 다름. live: main이 판정한 위치(주입)와 realpath로 다름(S16). `location.base`도 `base`와 같아야 함 |
+| 핸드셰이크 10초 초과 | — | 백오프 | 실패 1회로 셈. 단 SIGTERM 뒤 코드 10·20·21로 끝나면 그 코드를 따름(재시작 없음) |
+| 그 밖의 종료(0 포함, 정지 중이 아닐 때)·시그널 | — | 백오프 | |
+| 5분 안에 5번 실패 | `crash-loop` | 안 함 | `retry()`로 사람이 다시 시도 |
+| 실행 자체 실패(env·인자 준비 오류) | `spawn-error` | 안 함 | |
+
+핸드셰이크 검증: 키 7개(`port`·`token`·`base`·`pid`·`location`·`mode`·`readonly`)가 모두 있고 그 밖의 키가 없음, 타입(`location`은 `base` 문자열·`live` 문자열 배열·`is_live` 불리언), `pid`=자식 pid, `mode`·`readonly`가 요청과 같음(live-readonly는 `mode: "live", readonly: true`).
+
+### 백오프
+
+| 규칙 | 값 |
+|---|---|
+| 대기 순서 | 연속 실패 1→1초, 2→2초, 3→4초, 4→8초, 5번째부터 30초 |
+| 중지 | 최근 5분 안의 실패가 5번이 되면 `crash-loop`로 멈춤 |
+| 단계 초기화 | 준비 상태로 **5분 이상** 버틴 뒤 죽으면 연속 실패 수를 0으로 |
+| 결과 | 곧바로 계속 죽으면 1·2·4·8초 뒤 다시 띄우고 5번째에서 중지. 몇 분씩 돌다 죽으면 5분 창에 5번이 안 차서 30초 상한까지 감 |
+
+### POST 진행 중 (S12)
+
+- 호출자(M3 apiProxy)가 `const end = mgr.beginRequest()` → POST가 끝나면 `end()`(여러 번 불러도 한 번만 셈).
+- 진행 중 `requestRestart()`(헬스체크 실패 등)는 **바쁨**으로 보고 `false`를 돌려주며 아무것도 하지 않습니다. 진행 중이 아니면 자식을 정리하고 실패 1회로 세어 백오프로 다시 띄웁니다.
+- 진행 중 `stop()`은 끝날 때까지 미룹니다(`stopping`). `stop({ force: true })`는 앱 종료 확인을 받은 뒤에만(M4). 지금 `before-quit`은 force 없이 기다립니다.
+- 진행 중에 자식이 **실제로** 죽으면 막을 수 없으므로 `diedDuringRequest: true`로 표시하고 재시작합니다. 단, 정지를 미뤄 둔 상태였으면 재시작하지 않고 `stopped`로 끝냅니다.
+- `end()`는 자기가 시작된 자식에만 적용됩니다. 죽은 자식 시절의 `end()`가 늦게 불려도 새 자식의 진행 중 표시를 줄이지 않습니다.
+- **종료 불가 구간 (M4까지 알려진 한계):** `before-quit`은 force 없이 `stop()`을 기다립니다. 그래서 `/api/apply`가 관리자 암호 창(`run_admin`, 시간 제한 없음)에서 멈춰 있는 동안에는 앱이 **종료되지 않습니다**. 암호 창에서 입력하거나 취소하면 POST가 끝나고 그 뒤 정리·종료됩니다. S12상 의도한 동작이며, M4에서 "적용 중입니다 — 그래도 종료할까요?" 네이티브 확인 뒤 `stop({ force: true })`로 빠져나가는 경로를 넣습니다. force로 끊으면 사이드카가 띄운 손자 프로세스(`osascript` 등)는 정리 대상이 아니라 남을 수 있습니다(앱이 띄운 자식만 정리하는 원칙).
+
+### 정리 순서
+
+1. stdin 닫기(사이드카는 EOF면 스스로 종료 0)
+2. SIGTERM (자식이 살아 있을 때만: `exitCode`·`signalCode`가 모두 null)
+3. 3초 뒤에도 살아 있으면 SIGKILL
+
+신호는 이 관리자가 띄운 `ChildProcess`에만 보냅니다. pid·포트·프로세스 그룹으로 다른 프로세스를 찾지 않으므로 8765의 브라우저 방식 서버는 건드리지 않습니다. 정지 중의 종료는 크래시로 세지 않습니다.
+
+### 토큰 (S21)
+
+- 토큰은 `SidecarConnection`의 private 필드에만 있습니다. `toJSON`·`toString`·`inspect`는 토큰을 가리고, 꺼내는 길은 `authHeaders()` 하나입니다.
+- 핸드셰이크 줄은 검증 후 바로 버리고 로그에 남기지 않습니다. `JSON.parse`의 원래 오류(입력 조각이 들어감)는 버리고 일반 메시지로 바꿉니다. 검증 오류 메시지에는 키 이름만 넣습니다.
+- stderr는 줄 단위로 모은 뒤 토큰을 `[REDACTED]`로 가려 전달합니다(청크 경계에서 잘린 토큰도 가림). 핸드셰이크 뒤 stdout은 읽어 버립니다.
+- **핸드셰이크 전 stderr는 로그로 바로 흘리지 않습니다.** 토큰을 아직 모르기 때문입니다. 자식별로 모아 두었다가 준비되면(또는 검증 실패·종료 때) 핸드셰이크 줄에서 본 토큰(검증에 실패한 줄의 토큰 포함)으로 가려 한꺼번에 내보냅니다. 핸드셰이크 없이 끝난 경우(종료 20 등)는 그 프로세스의 토큰이 이미 쓸모없으므로 그대로 내보냅니다.
+
+### 테스트
+
+| 파일 | 내용 |
+|---|---|
+| `test/proc.test.ts` | S8 env 정확히 일치, `/usr/bin/env`로 실제 자식 env가 `envFor`와 같음(부모에 표식 키를 넣어도), S19③, S7 스파이(`vi.mock('node:child_process')`로 모든 호출의 바로 위 프레임이 `proc.ts`), `src/`에서 `child_process` 언급은 `proc.ts`뿐 |
+| `test/safety.test.ts` | S5·S6 env 조합 표, HOME·`--base` 같은 문자열 |
+| `test/sidecarManager.test.ts` | 단위(가짜 자식 + 가짜 타이머): S9, 종료 10/20/21, 백오프 두 경우, 핸드셰이크 오류·시간 초과, POST 중 재시작·정지 미룸, SIGTERM→3초→SIGKILL. 통합: 임시 dev-home의 실제 sandbox 사이드카(고아 0, POST 중 재시작 없음), live는 임시 폴더의 가짜 사이드카 스크립트 |
+| `test/sidecar.test.ts` | S21: 실제 사이드카 로그·상태·연결 객체를 모아 토큰 검색 0건, 깨진 JSON·stderr 가림 |
+| `test/realSystemGuard.test.ts` | S1 ① 비교 함수(`test/helpers/realSystemGuard.ts`)를 임시 폴더로만 |
+| `test/safetyDocs.test.ts` | safety-rules.md 표의 M2b 테스트 이름이 실제 테스트에 있는지 |
+
+- 실제 사이드카 통합 테스트는 `prepare_dev_home.prepare(dev_home=<임시>)`를 `spawnChild`(sandbox)로 실행해 준비하고, 가짜 명령 기록은 임시 `JAZZ_FAKE_LOG`로 보냅니다.
+- "POST 중 재시작 없음"은 **테스트 전용 fakebin 사본**에서 `osascript`만 3초 잔 뒤 원래 가짜 동작을 하게 바꿔 관리자 암호 창 대기를 흉내 냅니다. 레포 `dev/fakebin`은 바꾸지 않았습니다. 사본은 링크가 아니라 복사(링크면 사이드카 검사 1이 realpath로 레포 fakebin을 보고 종료 20).
+- 고아 확인은 `process.kill(pid, 0)`으로 합니다(테스트 파일도 `child_process`를 쓸 수 없으므로 `ps`를 띄우지 않음).
+- 테스트는 실제 `~/scripts`·`~/Library/LaunchAgents`를 열거나 stat하지 않고, 실제 launchd·전원·AppleScript 명령을 실행하지 않습니다(S4). live 경로는 실제 설치본 대신 핸드셰이크만 흉내 내는 임시 스크립트를 씁니다.
+
+### S1 ① 가드 (배선 전)
+
+`test/helpers/realSystemGuard.ts`의 `snapshot(roots)`·`diffSnapshots()`는 루트 경로를 주입받습니다(`*jazz*.plist` 목록·mtime, `alarms.json`, `state/` 하위). 실제 `~/Library/LaunchAgents`·`~/scripts`에 연결하는 Vitest `globalSetup`(`globalSetup › realSystemUntouched`)은 실제 경로를 stat하게 되므로 **아직 넣지 않았습니다**(남경 님 결정 사항).
+
 ## CI
 
 `.github/workflows/desktop.yml`의 `desktop` job(macOS)이 typecheck·lint·test·build와 함께 아래를 확인합니다. 기존 `test.yml`은 그대로입니다.
@@ -130,9 +233,9 @@ env -i HOME="$PWD/desktop/.dev-home" PATH="$PWD/desktop/dev/fakebin:/usr/bin:/bi
 - `legacy-unchanged`: 기존 파일이 v4.0(`d48489a`)과 같은지 (S2)
 - 워크플로에 실제 시스템 명령 이름이 없는지 (S4)
 - `sidecar-unittest`: 저장소 루트에서 fakebin을 PATH 맨 앞에 두고 `test_sidecar.py` 실행 (M2a, S10·S11·S13·S19②)
-- 트리거 `paths`: `desktop/**`, 워크플로, `docs/adr/**`(`test/csp.test.ts`가 ADR-0001 원문으로 CSP를 고정하므로), 레거시 파일과 `tests/**`. `test/workflows.test.ts`가 이 목록을 고정합니다
+- 트리거 `paths`: `desktop/**`, 워크플로, `docs/adr/**`(`test/csp.test.ts`가 ADR-0001 원문으로 CSP를 고정하므로), `docs/desktop/**`(`test/safetyDocs.test.ts`가 안전 규칙 표의 테스트 이름을 확인하므로, M2b), 레거시 파일과 `tests/**`. `test/workflows.test.ts`가 이 목록을 고정합니다
 
 ## 다음 마일스톤
 
-- **M2b:** `SidecarManager`, `safety.ts`, `spawnChild()`·`envFor()` 구현
+- **M3:** IPC 함수, `apiProxy`(토큰 주입·`confirm_copy` 제거·`beginRequest()` 사용), `liveLocation.ts`(live 계열 기대 위치 → `expectedLiveBase`), 헬스체크(`requestRestart()`), 읽기 화면
 - 전체 계획은 [결정 기록과 마일스톤](../docs/desktop/decisions.md)
