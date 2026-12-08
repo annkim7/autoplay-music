@@ -68,6 +68,17 @@
 - **추가 종료 20 조건 유지 (12:05):** `$HOME/scripts` 트리 안 심볼릭 링크, HOME이 실제 `~/scripts` 안, HOME이 실제 홈과 대소문자만 다름, sandbox에서 `--base`가 폴더 아님 → 모두 종료 20으로 유지합니다.
 - **Q2:** 위 표대로 결정. Python은 번들하지 않고 시스템 `/usr/bin/python3` 3.9.6을 씁니다.
 
+### M3 결정 (2026-12-08)
+
+- **섞인 상태:** 알람이 여러 폴더를 가리키면 사이드카를 **읽기 전용(`--readonly`)으로 띄우고 적용을 차단**하며, 이유를 화면 배너에 표시합니다. 이전 안(사이드카를 띄우지 않음)은 화면에 읽을 내용이 없어 바꿨습니다.
+  - `--readonly`는 apply만이 아니라 **save·test·stop을 포함한 모든 POST를 거부**합니다. 고른 기준 폴더(복사본일 수 있음)에 저장되면 설정이 갈라지기 때문입니다. main 프록시도 `live-readonly`로 낮춰 이중으로 막습니다.
+  - 기준 폴더: 설치본이 있는 폴더 중 `~/scripts`(realpath) 우선, 없으면 이름순 첫 번째, 후보가 없으면 띄우지 않고 이유 표시.
+  - 섞인 상태에서는 사이드카의 `is_live`가 항상 거짓이므로 "복사본" 배너 대신 섞인 상태 배너만 보여 줍니다.
+- **zod:** M4에서 결정합니다. M3는 손으로 쓴 검증 함수를 그대로 둡니다(의존성 추가 없음).
+- **IPC:** 읽기 전용 5개(`getVersion`·`getConfig`·`getStatus`·`getAppState`·`onAppState`). 쓰기 IPC는 M4.
+- **ready 조건:** 핸드셰이크 뒤 `GET /api/ping`의 base가 기대값과 같을 때만 `ready`.
+- **S22 검증 방법:** CI가 테스트를 빌드보다 먼저 돌리므로, 테스트가 임시 폴더에 직접 빌드한 결과를 검사합니다.
+
 ## 마일스톤 (한 단계 = PR 하나)
 
 #27 반론 댓글 3절의 갱신본입니다. M2는 리뷰 지적(🟡9)에 따라 M2a·M2b로 나눴습니다.
@@ -78,7 +89,7 @@
 | **M1** 골격 | electron-vite 골격, 보안 기본값, Fuses, CI `desktop` job, `src/main/proc.ts` 골격 | 빈 창이 뜸. `npm run typecheck && npm run lint && npm test && npm run build` 통과. ESLint의 `child_process` 제한 동작. CSP 위반 0건. 기존 `test` job 그대로 통과 | M0 |
 | **M2a** 사이드카 | `desktop/python/sidecar.py`(모드 필수, import 전 안전장치, 호환성 검사, import 후 재확인, `--readonly`의 `ReadOnlyH`, 핸드셰이크, stdin 감시), `desktop/dev/fakebin`, `.dev-home` 준비 스크립트 | `test_sidecar.py`(unittest): 종료 10·20·21 / 우회 시도 4종 모두 종료 20 / import 후 재확인 / 임의 포트에서 Host 검사·토큰·409 동작 / `--readonly`면 모든 POST 403 / `getpass` 환경변수 우선 회귀 / stdin EOF → 종료. **S4:** PATH 첫 항목이 fakebin인지 단언 | M1 |
 | **M2b** 관리자 | `SidecarManager`(백오프, 바쁨·죽음 구분, 자식만 정리, 모드 강제), `safety.ts` | Vitest: `--sandbox` 없으면 거부, 패키징 전 `live` 불가, POST 중 재시작 없음, 종료 후 고아 프로세스 0, live 핸드셰이크 `base` 불일치 시 중지, S1① 비교 함수만(루트 주입, 임시 폴더 테스트. 실제 경로 배선은 하지 않음, 2026-12-08 14:38–14:49 결정). 로컬 스냅샷 절차 확정(S1 ②) | M2a |
-| **M3** 프록시·읽기 화면 | IPC 함수, `apiProxy`(토큰 주입·`confirm_copy` 제거·적용은 시간제한 없음), zod 스키마, 설정·상태 읽기 화면과 배너(복사본·dirty·pmset·broken) | 계약 테스트(sandbox의 실제 `jazz_settings`에 모든 엔드포인트 호출 → zod 검사). renderer 번들에서 토큰 grep 0건 | M2b |
+| **M3** 프록시·읽기 화면 | IPC 함수, `apiProxy`(토큰 주입·`confirm_copy` 제거·적용은 시간제한 없음), 응답 검증(손으로 쓴 함수, zod는 M4에서 결정), 설정·상태 읽기 화면과 배너(복사본·dirty·pmset·broken) | 계약 테스트(sandbox의 실제 `jazz_settings`에 모든 엔드포인트 호출 → zod 검사). renderer 번들에서 토큰 grep 0건 | M2b |
 | **M4** 편집·적용 | 편집 폼, 저장·적용, 409 → 네이티브 대화상자, 예약 삭제 경고, 적용 전 자동 백업, 암호 창 대기 표시, dirty·broken 배너, 닫기 전 미저장 확인 | **E2E 스모크(PR 필수):** 409 취소 → `calls.log`의 launchctl 0줄. 삭제 경고 취소 → 0줄. 백업 폴더 생성. 폼 "초안" / Tray "적용됨" 문구 구분 | M3 |
 | **M5** Tray | Tray 메뉴(`spawnChild` 사용), `nextAlarm.ts`, 재생/정지, Dock 숨김, 갱신 시점 | `nextAlarm` 표 기반 테스트 20개 이상. 메뉴 템플릿 스냅샷(dirty·broken 표시 포함). sandbox 정지 → fakebin 밖 `osascript` 0회 | M3 (M4와 병렬 가능) |
 | **M6** E2E + 실기기 | 전체 Playwright(main push·nightly), 수동 체크리스트 이슈(#15 형식), TCC 확인 3항목 | E2E 통과. 실기기에서 `live-readonly` 확인 → **백업 후 사람이** 실제 적용 1회 → plist 4개·`pmset -g sched` 전후 비교 기록. TCC: 앱 재생 시 권한 요청 주체 / launchd 알람이 전과 같이 재생 / ad-hoc 재빌드 후 다시 묻는지 | M4, M5 |
