@@ -44,7 +44,7 @@ Electron 앱은 이 로직을 **다시 짜지 않고 그대로 써야** 합니�
 | 단계 | 하는 일 | 실패 시 |
 |---|---|---|
 | ① 인자·모드 검사 | `--sandbox` 또는 `--live` 중 **정확히 하나**가 있어야 함(둘 다 주면 종료 21). `--base`가 있어야 함 | 종료 21 |
-| ② **import 전** 안전장치 (sandbox) | 환경변수와 경로만으로 검사: `os.environ["HOME"]`이 실제 홈(`pwd.getpwuid(os.getuid()).pw_dir`)과 다름, `shutil.which()`로 찾은 `launchctl`·`pmset`·`osascript`가 모두 `--fakebin` 안, `--base`의 `resolve()` 값이 실제 `~/scripts`와 다름, `LOGNAME`·`USER`가 `jazzdev`. 자세한 이유는 [ADR-0002](0002-data-dir-and-safety-rules.md) | 종료 20 |
+| ② **import 전** 안전장치 (sandbox) | 환경변수와 경로로 검사(파일시스템은 sandbox HOME 쪽만 봄): `os.environ["HOME"]`이 실제 홈(`pwd.getpwuid(os.getuid()).pw_dir`)과 다르고 HOME이 실제 `~/scripts` 안이 아님(대소문자 무시), `shutil.which()`로 찾은 `launchctl`·`pmset`·`osascript`가 모두 `--fakebin` 안, **옵션 B**: `--base`가 sandbox HOME의 `$HOME/scripts`와 같고 `$HOME/scripts` 트리 안에 심볼릭 링크가 없음(남경 님 결정 2026-12-08), `LOGNAME`·`USER`가 `jazzdev`. 자세한 이유는 [ADR-0002](0002-data-dir-and-safety-rules.md) | 종료 20 |
 | ③ import | `sys.path.insert(0, base)` 후 `import jazz_settings as j`. 모듈 위치가 곧 `BASE`이므로(`:15`) 대상 폴더의 `alarms.json`·`jazz.sh`가 쓰임 | (Python 예외 → 비정상 종료) |
 | ④ 호환성 검사 | `hasattr`로 8개 확인: `location`, `apply_confirmed`, `H`, 그리고 사이드카가 직접 읽는 `TOKEN`, `PORT`, `BASE`, `AGENTS`, `PREFIX` (M2a, 2026-12-08) | 종료 10 |
 | ⑤ **import 후** 재확인 (sandbox) | `j.AGENTS`가 sandbox HOME 아래인지, `j.PREFIX == "com.jazzdev.jazz."`인지 다시 확인. `AGENTS`·`PREFIX`는 import 시점에 정해지기 때문(`:26`, `:28`) | 종료 20 |
