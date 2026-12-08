@@ -84,6 +84,9 @@
 - **zod:** 쓰지 않습니다. 응답·쓰기 payload 모두 손으로 쓴 검증(모양·타입)을 유지하고, 의미 검증은 서버 `validate()` 한 곳에 둡니다. zod는 설치하지 않습니다.
 - **Playwright E2E:** M6에서 도입하고 **CI 필수**로 둡니다. 설치는 M6에서 따로 승인받습니다. 그때까지 S15·S17의 E2E 이름(`smoke: 409 cancel changes nothing`, `delete warning cancel`)은 Vitest 통합 테스트 `applySmoke.test.ts`(실제 sandbox 사이드카 + 가짜 대화상자)가 대신합니다.
 - **Q8 백업 위치:** 기본안대로 결정했습니다. `~/Library/Application Support/Autoplay Jazz/backups/<시각>/`에 최근 20개를 보관합니다(개수 기준 정리, 기간 기준 정리 없음). 패키징 전에는 `userData`를 `desktop/.dev-home/userData`로 옮겨 sandbox 백업이 실제 백업 폴더에 섞이지 않게 합니다. 백업 내용은 [ADR-0002 8절](../adr/0002-data-dir-and-safety-rules.md#8-적용-전-자동-백업) 문구를 기준으로 하고, 구현을 그 문구에 맞춥니다(jazz plist 전체 내용과 `pmset -g sched` 출력 포함).
+- **백업 범위 — ADR-0002 8절과 다른 점:** 적용 전 백업에는 `state/applied.json`·`pmset_applied.txt`·`alarms/*.conf`를 **담지 않습니다.** S20(앱은 `~/scripts`를 직접 다루지 않고 Python API를 거친 결과만 쓴다)을 지키기 위해서입니다. 사이드카 API(`/api/config`, `/api/status`)가 이 파일들을 돌려주지 않아, 담으려면 main이 `~/scripts`를 직접 읽어야 합니다(S20 문구는 쓰기 금지이지만, 설치 폴더를 직접 다루지 않는다는 설계와 어긋나서 택하지 않았습니다). 복구 경로는 `alarms.json`(API로 받은 값)을 앱에서 다시 적용하는 것입니다. 8절이 적은 나머지 항목(`alarms.json`, jazz plist 전체, `pmset -g sched` 출력)은 담습니다. **ADR-0002 8절 문구는 고치지 않고 두며**, 이 차이는 이 기록이 기준입니다. 나중에 담기로 하면 S20 예외 또는 사이드카 읽기 API를 따로 결정합니다.
+- **백업 권한:** 백업 폴더(백업 루트, 백업별 폴더, `launchagents/`)는 **0700**, 백업 안의 파일은 **0600**으로 둡니다. 만들 때 mode를 주고 명시적으로 chmod도 해서 umask가 느슨해도 지켜집니다(모든 쓰기는 FsGuard 경유). 백업 루트의 상위 폴더 권한은 바꾸지 않습니다.
+- **백업 마스킹:** 지금은 하지 않습니다. 백업은 복구 재료이므로 원문(홈 경로·계정 이름·plist 환경변수 값)을 그대로 두고, **내보내기(공유) 기능이 생길 때** 홈 경로를 `~`로 바꾸고 `EnvironmentVariables` 값을 가리는 방식으로 정합니다. 백업은 남경 님 Mac에만 있습니다.
 - **409 취소 시 백업:** 409(복사본) 확인에서 취소하면(대화상자 오류 포함) **그 적용을 위해 만든 백업 폴더 하나만** 지웁니다(FsGuard 경유). 확인 뒤 재전송이나 그 밖의 실패(400·네트워크·500)에서는 요청이 서버에 닿았거나 닿았을 수 있어 백업을 남깁니다.
 - **IPC:** 쓰기 `save`·`apply`·`testPlay`·`testStop`과 미저장 상태 `setDraftDirty`. `onTrayState`는 M5.
 - **적용 중 종료(S12):** POST뿐 아니라 적용 세션 전체(확인·백업·409 확인 대기)를 "적용 중"으로 봅니다.
