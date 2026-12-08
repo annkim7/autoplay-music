@@ -80,6 +80,11 @@ const isBool = (v: unknown): v is boolean => typeof v === 'boolean'
 const isStrArr = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 1000 && v.every(isStr)
 
 class SchemaError extends Error {}
+/**
+ * 사람이 폼에서 그대로 만들 수 있는 상황(알람 0개·너무 많음)의 안내. "입력 형식 오류: 필드" 접두사 없이 문장 그대로
+ * 화면에 보입니다(2026-12-08 화면 확인 후속). 그 밖의 모양·타입 오류는 SchemaError(접두사 있음) 그대로.
+ */
+class PlainMessage extends Error {}
 function need(cond: boolean, field: string): asserts cond {
   if (!cond) throw new SchemaError(field)
 }
@@ -88,6 +93,7 @@ function run<T>(fn: () => T, prefix = '응답 형식 오류'): Parsed<T> {
   try {
     return { ok: true, value: fn() }
   } catch (e) {
+    if (e instanceof PlainMessage) return { ok: false, error: e.message }
     if (e instanceof SchemaError) return { ok: false, error: `${prefix}: ${e.message}` }
     return { ok: false, error: prefix }
   }
@@ -280,8 +286,10 @@ export function parseSettingsInput(v: unknown): Parsed<SettingsInput> {
     else n = NaN
     need(Number.isInteger(n) && n >= 0 && n <= 60, 'wake_lead_min (0~60 사이의 정수)')
     const alarms = v['alarms']
-    need(Array.isArray(alarms) && alarms.length >= 1, 'alarms (하나 이상)')
-    need(alarms.length <= MAX_ALARMS, `alarms (최대 ${MAX_ALARMS}개)`)
+    need(Array.isArray(alarms), 'alarms (하나 이상)') // 배열이 아님: 폼에서는 생기지 않는 모양 오류(문구 그대로)
+    // 마지막 알람을 지우고 저장·적용하는 경우 등: 사이드카 validate()(:103)의 문구와 맞춘 쉬운 문장
+    if (alarms.length < 1) throw new PlainMessage('알람은 하나 이상 있어야 합니다')
+    if (alarms.length > MAX_ALARMS) throw new PlainMessage(`알람은 최대 ${MAX_ALARMS}개까지 만들 수 있습니다`)
     return { wake_lead_min: n, alarms: alarms.map((a, i) => inputAlarm(a, `alarms[${i}]`)) }
   }, '입력 형식 오류')
 }

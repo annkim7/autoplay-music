@@ -148,6 +148,15 @@ describe('WriteFlow', () => {
     expect(posts[0]?.hasConfirm).toBe(false)
   })
 
+  it('마지막 알람을 지우고 저장·적용 → main이 GET·대화상자·백업·POST 전에 막고 쉬운 문장을 그대로 돌려줌', async () => {
+    const { flow, log, posts } = setup()
+    for (const r of [await flow.apply({ ...EXAMPLE_DATA, alarms: [] }), await flow.save({ ...EXAMPLE_DATA, alarms: [] })]) {
+      expect(r).toStrictEqual({ ok: false, error: { kind: 'bad-request', message: '알람은 하나 이상 있어야 합니다' } })
+    }
+    expect(log).toStrictEqual([])
+    expect(posts).toStrictEqual([])
+  })
+
   it('testPlay는 알람 하나를 {alarm}으로, testStop은 빈 객체로', async () => {
     const { flow, posts } = setup()
     await flow.testPlay({ ...EXAMPLE_DATA.alarms[0], confirm_copy: 1 })

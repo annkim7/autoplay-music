@@ -1,7 +1,7 @@
 /** 응답 스키마 검증(zod 대신 의존성 없는 검증 함수)과 읽기 화면 배너. */
 import { describe, expect, it } from 'vitest'
 import { banners } from '../src/renderer/src/banners'
-import { parseConfig, parsePing, parsePost, parseStatus } from '../src/shared/schema'
+import { parseConfig, parsePing, parsePost, parseSettingsInput, parseStatus } from '../src/shared/schema'
 import type { AppStateView, ConfigView } from '../src/shared/schema'
 
 const loc = { base: '/b', live: ['/b'], is_live: true }
@@ -48,6 +48,28 @@ describe('schema', () => {
     expect(parsePost(500, { ok: false, errors: ['e'], data }).ok).toBe(true)
     expect(parsePost(500, { ok: true }).ok).toBe(false) // 200이 아닌데 ok: true
     expect(parsePost(200, { ok: true, data: { ...data, dirty: 'x' } }).ok).toBe(false)
+  })
+})
+
+describe('쓰기 payload 검증 문구 (M4 화면 확인 후속)', () => {
+  const alarm = config.alarms[0]
+
+  it('알람 0개 → 접두사 없는 쉬운 문장(사이드카 문구와 맞춤)', () => {
+    expect(parseSettingsInput({ wake_lead_min: 5, alarms: [] })).toStrictEqual({ ok: false, error: '알람은 하나 이상 있어야 합니다' })
+  })
+
+  it('알람 21개 → 최대 개수 문장, 20개는 통과', () => {
+    expect(parseSettingsInput({ wake_lead_min: 5, alarms: Array.from({ length: 21 }, () => alarm) })).toStrictEqual({
+      ok: false,
+      error: '알람은 최대 20개까지 만들 수 있습니다',
+    })
+    expect(parseSettingsInput({ wake_lead_min: 5, alarms: Array.from({ length: 20 }, () => alarm) }).ok).toBe(true)
+  })
+
+  it('그 밖의 모양 오류는 예전처럼 "입력 형식 오류: 필드" (범위 밖 문구는 그대로)', () => {
+    expect(parseSettingsInput({ wake_lead_min: 5, alarms: 'x' })).toStrictEqual({ ok: false, error: '입력 형식 오류: alarms (하나 이상)' })
+    expect(parseSettingsInput({ wake_lead_min: 'x', alarms: [alarm] })).toStrictEqual({ ok: false, error: '입력 형식 오류: wake_lead_min (0~60 사이의 정수)' })
+    expect(parseSettingsInput({ wake_lead_min: 5, alarms: [{ ...alarm, enabled: 'yes' }] })).toStrictEqual({ ok: false, error: '입력 형식 오류: alarms[0].enabled' })
   })
 })
 
