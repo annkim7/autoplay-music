@@ -32,8 +32,8 @@ Electron 앱은 이 로직을 **다시 짜지 않고 그대로 써야** 합니�
 
 새 Python 파일 하나가 기존 모듈을 import해서 **임의 포트**로 HTTP 서버를 띄우고, 접속 정보를 **stdout JSON 한 줄**로 Electron main에 알려 줍니다. Python 3.9 표준 라이브러리만 씁니다.
 
-- **port 0:** `http.server.ThreadingHTTPServer((j.HOST, 0), j.H)`로 OS가 빈 포트를 고르게 합니다. 8765는 기존 브라우저 방식에 남겨 두므로 포트 충돌이 없습니다.
-- **핸드셰이크:** 서버를 만든 뒤 stdout에 `{"port", "token": j.TOKEN, "base", "pid", "location": j.location()}`을 한 줄로 쓰고 `serve_forever()`를 실행합니다. 토큰은 HTML을 긁지 않고 모듈 변수(`:30`)에서 읽습니다.
+- **port 0:** `http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)`로 OS가 빈 포트를 고르게 합니다. 8765는 기존 브라우저 방식에 남겨 두므로 포트 충돌이 없습니다.
+- **핸드셰이크:** 서버를 만든 뒤 stdout에 `{"port", "token": j.TOKEN, "base", "pid", "location": j.location(), "mode", "readonly"}`(키 7개)를 한 줄로 쓰고 `serve_forever()`를 실행합니다. 토큰은 HTML을 긁지 않고 모듈 변수(`:30`)에서 읽습니다.
 - **고아 방지:** stdin 감시 스레드를 둡니다. stdin이 EOF가 되면(부모가 죽음) `srv.shutdown()`으로 끝냅니다.
 - **브라우저가 열리지 않음:** import는 `if __name__ == "__main__":` 블록(`:515-526`)을 실행하지 않으므로 `webbrowser.open`이 불리지 않습니다.
 
@@ -43,10 +43,10 @@ Electron 앱은 이 로직을 **다시 짜지 않고 그대로 써야** 합니�
 
 | 단계 | 하는 일 | 실패 시 |
 |---|---|---|
-| ① 인자·모드 검사 | `--sandbox` 또는 `--live` 중 하나가 반드시 있어야 함. `--base`가 있어야 함 | 종료 21 |
-| ② **import 전** 안전장치 (sandbox) | 환경변수와 경로만으로 검사: `os.environ["HOME"]`이 실제 홈(`pwd.getpwuid(os.getuid()).pw_dir`)과 다름, `shutil.which()`로 찾은 `launchctl`·`pmset`·`osascript`가 모두 `--fakebin` 안, `--base`의 `resolve()` 값이 실제 `~/scripts`와 다름, `LOGNAME`·`USER`가 `jazzdev`. 자세한 이유는 [ADR-0002](0002-data-dir-and-safety-rules.md) | 종료 20 |
+| ① 인자·모드 검사 | `--sandbox` 또는 `--live` 중 **정확히 하나**가 있어야 함(둘 다 주면 종료 21). `--base`가 있어야 함 | 종료 21 |
+| ② **import 전** 안전장치 (sandbox) | 환경변수와 경로로 검사(파일시스템은 sandbox HOME 쪽만 봄): `os.environ["HOME"]`이 실제 홈(`pwd.getpwuid(os.getuid()).pw_dir`)과 다르고 HOME이 실제 `~/scripts` 안이 아님(대소문자 무시), `shutil.which()`로 찾은 `launchctl`·`pmset`·`osascript`가 모두 `--fakebin` 안, **옵션 B**: `--base`가 sandbox HOME의 `$HOME/scripts`와 같고 `$HOME/scripts` 트리 안에 심볼릭 링크가 없음(남경 님 결정 2026-12-08), `LOGNAME`·`USER`가 `jazzdev`. 자세한 이유는 [ADR-0002](0002-data-dir-and-safety-rules.md) | 종료 20 |
 | ③ import | `sys.path.insert(0, base)` 후 `import jazz_settings as j`. 모듈 위치가 곧 `BASE`이므로(`:15`) 대상 폴더의 `alarms.json`·`jazz.sh`가 쓰임 | (Python 예외 → 비정상 종료) |
-| ④ 호환성 검사 | `hasattr(j, "location") and hasattr(j, "apply_confirmed") and hasattr(j, "H")` | 종료 10 |
+| ④ 호환성 검사 | `hasattr`로 8개 확인: `location`, `apply_confirmed`, `H`, 그리고 사이드카가 직접 읽는 `TOKEN`, `PORT`, `BASE`, `AGENTS`, `PREFIX` (M2a, 2026-12-08) | 종료 10 |
 | ⑤ **import 후** 재확인 (sandbox) | `j.AGENTS`가 sandbox HOME 아래인지, `j.PREFIX == "com.jazzdev.jazz."`인지 다시 확인. `AGENTS`·`PREFIX`는 import 시점에 정해지기 때문(`:26`, `:28`) | 종료 20 |
 | ⑥ 서버 생성 | port 0으로 서버 생성 → `j.PORT` 덮어쓰기 → 핸드셰이크 출력 → `serve_forever()`. `--readonly`이면 `j.H` 대신 사이드카 안의 하위 클래스 `ReadOnlyH(j.H)`를 씀(`do_POST`가 경로와 상관없이 403) | — |
 
@@ -63,10 +63,10 @@ Electron 앱은 이 로직을 **다시 짜지 않고 그대로 써야** 합니�
 | 0 | stdin EOF 등으로 정상 종료 | 앱 종료 중이면 무시 |
 | **10** | 구버전 설치본 (409 가드 없는 v4.0 미만) | 재시작하지 않음. "설치본이 구버전입니다" 안내 화면 |
 | **20** | sandbox 안전장치 실패 (import 전 ② 또는 import 후 ⑤) | 재시작하지 않음. 어느 검사가 실패했는지 stderr 내용을 개발자 화면에 표시 |
-| **21** | 모드 인자 없음 (`--sandbox`·`--live` 둘 다 없음) 또는 인자 오류 | 재시작하지 않음. main의 버그이므로 테스트에서 잡혀야 함 |
+| **21** | 모드 인자 없음 (`--sandbox`·`--live` 둘 다 없음), `--sandbox`와 `--live`를 함께 줌, 또는 그 밖의 인자 오류 | 재시작하지 않음. main의 버그이므로 테스트에서 잡혀야 함 |
 | 그 외 | 예외·시그널 | 백오프 재시작 (아래 5절) |
 
-`--sandbox`와 `--live`를 함께 준 경우의 코드는 M2a에서 정합니다(21로 묶는 안이 유력).
+`--sandbox`와 `--live`를 함께 준 경우는 M2a에서 **종료 21**로 정했습니다(구현·테스트로 고정).
 
 ### 4. "기존 Python 파일 0줄 변경" 원칙과 유일한 예외 (R2)
 
