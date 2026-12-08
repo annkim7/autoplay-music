@@ -21,7 +21,7 @@
 | Q5 | universal(x64 포함) 빌드 | 기본안(미결정) | arm64만 (사용 기기 arm64 **[확인]**) | — | M7 |
 | Q6 | 포트폴리오용으로 레포 공개 | 기본안(미결정) | 공개 전 개인 경로·로그 잔여 점검을 한 뒤 결정 | — | M8 |
 | **Q7** | 앱 이름과 번들 ID | **결정** | 앱 이름 **"Autoplay Jazz"**, 번들 ID **`com.annkim7.autoplayjazz`** | 2026-12-07 | — |
-| Q8 | 적용 전 백업 위치 | 기본안(미결정) | `~/Library/Application Support/Autoplay Jazz/backups/<시각>/` (홈 폴더의 `~/scripts.backup-…`은 택하지 않음) | — | M4 |
+| **Q8** | 적용 전 백업 위치 | **결정** | 기본안대로 `~/Library/Application Support/Autoplay Jazz/backups/<시각>/`, **최근 20개 보관** (홈 폴더의 `~/scripts.backup-…`은 택하지 않음). 패키징 전에는 `desktop/.dev-home/userData/backups/` | 2026-12-08 | — |
 | **Q9** | sandbox 사용자 이름 `jazzdev` 고정 | **결정 (동의)** | `jazzdev`로 고정 | 2026-12-07 | — |
 
 ## 확정 기록 (2026-12-07)
@@ -83,6 +83,7 @@
 
 - **zod:** 쓰지 않습니다. 응답·쓰기 payload 모두 손으로 쓴 검증(모양·타입)을 유지하고, 의미 검증은 서버 `validate()` 한 곳에 둡니다. zod는 설치하지 않습니다.
 - **Playwright E2E:** M6에서 도입하고 **CI 필수**로 둡니다. 설치는 M6에서 따로 승인받습니다. 그때까지 S15·S17의 E2E 이름(`smoke: 409 cancel changes nothing`, `delete warning cancel`)은 Vitest 통합 테스트 `applySmoke.test.ts`(실제 sandbox 사이드카 + 가짜 대화상자)가 대신합니다.
+- **Q8 백업 위치:** 기본안대로 결정했습니다. `~/Library/Application Support/Autoplay Jazz/backups/<시각>/`에 최근 20개를 보관합니다(개수 기준 정리, 기간 기준 정리 없음). 패키징 전에는 `userData`를 `desktop/.dev-home/userData`로 옮겨 sandbox 백업이 실제 백업 폴더에 섞이지 않게 합니다. 백업 내용은 [ADR-0002 8절](../adr/0002-data-dir-and-safety-rules.md#8-적용-전-자동-백업) 문구를 기준으로 하고, 구현을 그 문구에 맞춥니다(jazz plist 전체 내용과 `pmset -g sched` 출력 포함).
 - **409 취소 시 백업:** 409(복사본) 확인에서 취소하면(대화상자 오류 포함) **그 적용을 위해 만든 백업 폴더 하나만** 지웁니다(FsGuard 경유). 확인 뒤 재전송이나 그 밖의 실패(400·네트워크·500)에서는 요청이 서버에 닿았거나 닿았을 수 있어 백업을 남깁니다.
 - **IPC:** 쓰기 `save`·`apply`·`testPlay`·`testStop`과 미저장 상태 `setDraftDirty`. `onTrayState`는 M5.
 - **적용 중 종료(S12):** POST뿐 아니라 적용 세션 전체(확인·백업·409 확인 대기)를 "적용 중"으로 봅니다.
