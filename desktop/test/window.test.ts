@@ -1,7 +1,7 @@
 /** 안전 규칙 S23: BrowserWindow 보안 기본값 (`window.test.ts › secure defaults`). */
 import type { Session, WebContents } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
-import { RENDERER_CSP } from '../src/shared/csp'
+import { cspFor, devRendererCsp, RENDERER_CSP } from '../src/shared/csp'
 import {
   buildWindowOptions,
   hardenSession,
@@ -105,7 +105,7 @@ describe('hardenSession', () => {
 
   it('모든 권한 요청·확인 거부', () => {
     const { ses, s } = fakeSession()
-    hardenSession(ses, { cspHeader: false })
+    hardenSession(ses, {})
     for (const p of ['notifications', 'media', 'geolocation', 'clipboard-read']) {
       const cb = vi.fn()
       s.requestHandler?.({}, p, cb)
@@ -114,20 +114,29 @@ describe('hardenSession', () => {
     expect(s.checkHandler?.()).toBe(false)
   })
 
-  it('cspHeader: false(개발 서버)면 헤더 훅을 걸지 않음', () => {
+  it('csp를 주지 않으면 헤더 훅을 걸지 않음', () => {
     const { ses, s } = fakeSession()
-    hardenSession(ses, { cspHeader: false })
+    hardenSession(ses, {})
     expect(s.headersHandler).toBeUndefined()
   })
 
-  it('cspHeader: true면 응답 헤더에 CSP', () => {
+  it('빌드 실행(cspFor(undefined))이면 응답 헤더에 ADR 원문 CSP', () => {
     const { ses, s } = fakeSession()
-    hardenSession(ses, { cspHeader: true })
+    hardenSession(ses, { csp: cspFor(undefined) })
     const cb = vi.fn()
     s.headersHandler?.({ responseHeaders: { 'content-security-policy': ['x'], A: ['1'] } }, cb)
     expect(cb).toHaveBeenCalledWith({
       responseHeaders: { A: ['1'], 'Content-Security-Policy': [RENDERER_CSP] },
     })
+  })
+
+  it('개발 서버면 응답 헤더에 개발 서버 전용 완화 CSP', () => {
+    const { ses, s } = fakeSession()
+    const url = 'http://localhost:5173'
+    hardenSession(ses, { csp: cspFor(url) })
+    const cb = vi.fn()
+    s.headersHandler?.({ responseHeaders: {} }, cb)
+    expect(cb).toHaveBeenCalledWith({ responseHeaders: { 'Content-Security-Policy': [devRendererCsp(url)] } })
   })
 
   it('withCspHeader: 헤더가 없어도 동작', () => {

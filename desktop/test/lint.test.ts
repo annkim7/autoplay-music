@@ -106,3 +106,32 @@ describe('S7: 인라인 설정 주석으로 제한 규칙을 끄지 않음', () 
     expect(r?.messages.some((m) => m.ruleId && restricted.includes(m.ruleId))).toBe(true)
   })
 })
+
+describe('S22: renderer는 네트워크 API를 쓰지 않음 (eslint.config.mjs)', () => {
+  const netRules = ['no-restricted-globals', 'no-restricted-properties']
+  it.each([
+    ['fetch()', "export const p = fetch('http://127.0.0.1:1/api/config')\n"],
+    ['window.fetch()', "export const p = window.fetch('/x')\n"],
+    ['globalThis.fetch()', "export const p = globalThis.fetch('/x')\n"],
+    ['XMLHttpRequest', 'export const x = new XMLHttpRequest()\n'],
+    ['WebSocket', "export const w = new WebSocket('ws://x')\n"],
+    ['EventSource', "export const e = new EventSource('/x')\n"],
+    ['navigator.sendBeacon', "export const b = navigator.sendBeacon('/x')\n"],
+  ])('src/renderer: %s → lint 오류', async (_label, code) => {
+    const ids = await ruleIds(code, 'src/renderer/src/x.ts')
+    expect(ids.some((id) => netRules.includes(id))).toBe(true)
+  })
+
+  it('src/main의 fetch 등은 대상 아님 (renderer에만 적용)', async () => {
+    const ids = await ruleIds("export const p = fetch('/x')\n", 'src/main/other.ts')
+    expect(ids.filter((id) => netRules.includes(id))).toEqual([])
+  })
+
+  it('인라인 주석 무시로 renderer 실제 파일을 lint해도 위반 0건', async () => {
+    const strict = new ESLint({ cwd: root, allowInlineConfig: false })
+    const results = await strict.lintFiles(['src/renderer'])
+    const hits = results.flatMap((r) => r.messages.filter((m) => m.ruleId && netRules.includes(m.ruleId)))
+    expect(results.length).toBeGreaterThan(2)
+    expect(hits).toEqual([])
+  })
+})

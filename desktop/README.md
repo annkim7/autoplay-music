@@ -1,6 +1,6 @@
 # Autoplay Jazz 데스크톱 앱 (`desktop/`)
 
-Electron + React(TypeScript) 앱입니다. 기존 `jazz_settings.py`를 고치지 않고 사이드카로 감싸는 구조이며, 설계는 [ADR 목록](../docs/adr/README.md)과 [안전 규칙](../docs/desktop/safety-rules.md)에 있습니다. 지금은 **M2b(사이드카 관리자)** 단계입니다. 창은 아직 비어 있고, 개발 실행에서는 앱이 sandbox 사이드카를 띄우기만 합니다(화면·IPC 연결은 M3).
+Electron + React(TypeScript) 앱입니다. 기존 `jazz_settings.py`를 고치지 않고 사이드카로 감싸는 구조이며, 설계는 [ADR 목록](../docs/adr/README.md)과 [안전 규칙](../docs/desktop/safety-rules.md)에 있습니다. 지금은 **M3(프록시·IPC·읽기 화면)** 단계입니다. 창에서 설정·상태를 **읽기만** 할 수 있고, 편집·저장·적용은 M4입니다.
 
 ## 실행
 
@@ -26,8 +26,8 @@ npm run dev      # 개발 창 (Electron 바이너리는 첫 실행 때 내려받
 
 - BrowserWindow: `contextIsolation`·`sandbox` 켬, `nodeIntegration` 끔, `webSecurity` 켬 (`src/main/window.ts`, `test/window.test.ts`)
 - 페이지 이동·새 창·`<webview>`·권한 요청은 모두 거부
-- CSP(`src/shared/csp.ts`, ADR-0001 6절 원문): 빌드된 `index.html`에 meta 태그로 들어갑니다(주 경로). 개발 서버가 아닐 때는 응답 헤더로도 붙이지만, `file://`에서 이 훅이 불리는지는 아직 확인 전입니다(M4 E2E/M7). **개발 서버(`npm run dev`)에는 CSP가 없습니다**(HMR의 inline 프리앰블·웹소켓 때문). CSP 확인은 `npm run build && npm run preview`로 하고, DevTools 콘솔에 CSP 경고가 0건인지 봅니다
-- IPC는 발신 프레임이 앱 페이지일 때만 응답합니다. preload는 `window.jazz.getVersion()` 하나만 노출합니다
+- CSP(`src/shared/csp.ts`, ADR-0001 6절 원문): 빌드된 `index.html`에 meta 태그로 들어갑니다(주 경로). 개발 서버가 아닐 때는 응답 헤더로도 붙이지만, `file://`에서 이 훅이 불리는지는 아직 확인 전입니다(M4 E2E/M7). **개발 서버(`npm run dev`)에는 M3부터 개발 서버 전용 완화 CSP**가 응답 헤더로 붙습니다(아래 "M3"). CSP 확인은 `npm run build && npm run preview`로 하고, DevTools 콘솔에 CSP 경고가 0건인지 봅니다
+- IPC는 발신 프레임이 앱 페이지일 때만 응답합니다. preload는 읽기 함수만 노출합니다(아래 "M3")
 - Electron Fuses 값은 `src/shared/fuses.ts`에 고정돼 있고, 바이너리에 적용하는 것은 패키징(M7)에서 합니다
 - 자식 프로세스는 `src/main/proc.ts`의 `spawnChild()`로만 실행합니다(S7). 자세한 내용은 아래 "S7 lint의 범위"와 "사이드카 관리자 (M2b)"
 - 개발 실행의 `userData`는 `desktop/.dev-home/userData`로 분리됩니다(gitignore)
@@ -121,7 +121,7 @@ env -i HOME="$PWD/desktop/.dev-home" PATH="$PWD/desktop/dev/fakebin:/usr/bin:/bi
 - live 경로는 임시 폴더의 가짜 설치본으로만, 적용(POST) 없이 확인합니다
 - CI: `desktop.yml`의 `sidecar-unittest` step(저장소 루트, fakebin을 PATH 맨 앞에)
 
-개발 서버(`npm run dev`)에는 CSP가 없습니다(HMR). 확인은 `npm run build && npm run preview`로 합니다. 개발 서버 전용 완화 CSP는 **M3**에서 넣습니다(2026-12-07 승인).
+개발 서버 전용 완화 CSP는 **M3**에서 넣었습니다(2026-12-07 승인, 아래 "M3").
 
 ## 사이드카 관리자 (M2b)
 
@@ -132,7 +132,7 @@ env -i HOME="$PWD/desktop/.dev-home" PATH="$PWD/desktop/dev/fakebin:/usr/bin:/bi
 | `src/main/proc.ts` | `envFor(mode, ctx)`·`spawnChild(mode, cmd, args, {ctx, stdio})`. **이 파일만** `child_process`를 씁니다(S7). env는 허용 키만 만들어 넘기고 `process.env`를 물려주지 않습니다(S8). 명령은 절대경로만, shell 없음, cwd는 env의 HOME. `live`는 `ctx.packaged`일 때만, `live-readonly`에서는 명령·인자 중 이름이 `jazz.sh`(대소문자 무시: macOS 기본 볼륨에서 `Jazz.sh`도 같은 파일)인 것이 있으면 거부(S19③). electron을 import하지 않습니다 |
 | `src/main/safety.ts` | 순수 함수. `resolveMode()`(S5·S6), `buildSidecarLaunch()`(ADR-0002 3절 표의 인자와 env 재료), `expectedHandshakeMode()` |
 | `src/main/sidecarManager.ts` | `SidecarManager`: 실행·핸드셰이크 검증·재시작·정지·POST 진행 표시. 시계·타이머·realpath·spawn 함수 주입 가능(기본값은 실제 시계와 `spawnChild`) |
-| `src/main/index.ts` | 최소 배선: 모드가 sandbox일 때만 `.dev-home`·`dev/fakebin`으로 사이드카를 띄우고, `before-quit`에서 정리. live 계열은 기대 설치 위치를 정하는 M3(`liveLocation`)까지 띄우지 않음 |
+| `src/main/index.ts` | 배선(M3에서 확장, 아래 "M3"): sandbox는 `.dev-home`·`dev/fakebin`, live 계열은 `liveLocation` 판정 값으로 사이드카를 띄우고 `before-quit`에서 정리 |
 
 env 키(ADR-0002 3절): sandbox는 `HOME`·`PATH`·`LOGNAME`·`USER`·`LANG` 5개, 가짜 명령 기록 위치를 줄 때만 `JAZZ_FAKE_LOG`가 더해져 6개(sandbox 전용, live 계열에서 주면 예외). 표에 없는 키이므로 문서 반영을 제안해 두었습니다.
 
@@ -155,7 +155,7 @@ env 키(ADR-0002 3절): sandbox는 `HOME`·`PATH`·`LOGNAME`·`USER`·`LANG` 5�
 |---|---|
 | `idle` → `starting` | 띄움. stdout 첫 줄 핸드셰이크를 10초 기다림 |
 | `ready` | 핸드셰이크 검증 통과. `connection`(port·base·pid·location, 토큰은 `authHeaders()`로만)을 씀 |
-| `backoff` | 비정상 종료 뒤 재시작 대기(`retryInMs`). `diedDuringRequest`가 참이면 적용 중 사망 → 다시 뜬 뒤 dirty·launchd_broken 확인(M3) |
+| `backoff` | 비정상 종료 뒤 재시작 대기(`retryInMs`). `diedDuringRequest`가 참이면 적용 중 사망 → 다시 뜬 뒤 dirty·launchd_broken 확인(M3: `appState.ts`가 붙잡아 두고 확인) |
 | `stopping` → `stopped` | 정지 중 / 정지됨. POST 진행 중이면 `stopping`에서 끝나길 기다림 |
 | `failed` | 재시작하지 않음. `reason`으로 구분 |
 
@@ -235,7 +235,54 @@ env 키(ADR-0002 3절): sandbox는 `HOME`·`PATH`·`LOGNAME`·`USER`·`LANG` 5�
 - `sidecar-unittest`: 저장소 루트에서 fakebin을 PATH 맨 앞에 두고 `test_sidecar.py` 실행 (M2a, S10·S11·S13·S19②)
 - 트리거 `paths`: `desktop/**`, 워크플로, `docs/adr/**`(`test/csp.test.ts`가 ADR-0001 원문으로 CSP를 고정하므로), `docs/desktop/**`(`test/safetyDocs.test.ts`가 안전 규칙 표의 테스트 이름을 확인하므로, M2b), 레거시 파일과 `tests/**`. `test/workflows.test.ts`가 이 목록을 고정합니다
 
+## 프록시·IPC·읽기 화면 (M3)
+
+### 구조
+
+| 파일 | 하는 일 |
+|---|---|
+| `src/main/apiProxy.ts` | main → 사이드카 HTTP. **작업 이름 허용 목록**(GET `config`·`status`·`ping`, POST `save`·`apply`·`test`·`stop`)만, 경로 문자열은 받지 않음(`GET /`는 토큰이 든 HTML이라 목록에 없음). 토큰은 `authHeaders()`로 POST에만. POST: `confirm_copy` 항상 제거(S15), `live-readonly`면 모두 거부(S19①), 적용 차단 판정이면 apply 거부(S16), `beginRequest()`/`end()`를 `finally`로 짝, **시간 제한 없음**. GET은 10초(`/api/status`가 안에서 `pmset -g sched`를 5초 제한으로 돌리므로). 409는 "확인 필요"(`needs-confirm`) 결과로만 돌려줌(재전송은 M4). 실패는 고정 문장으로 바꿔 포트·토큰·예외 원문을 넘기지 않음. 전송은 `node:http`(기본 시간 제한 없음) |
+| `src/shared/schema.ts` | 응답 검증(zod 대신 의존성 없는 함수). 서버가 만드는 필드(`dirty`·`pmset_pending`·`launchd_broken`·`warning`·`location`)는 엄격, `alarms.json`에서 온 알람·모르는 키는 너그럽게(보기용 값으로 바꿔 담음). IPC 결과 타입(`ApiResult`)과 앱 상태 타입 |
+| `src/main/liveLocation.ts` | `live_dirs()`(:182-195)와 같은 규칙의 **순수 함수** `decideLiveLocation(files, {home, realpath})`: 모든 `*.plist`의 `ProgramArguments`+`Program` 중 이름이 정확히 `jazz.sh`인 인자 → 부모 폴더(realpath) → 한 폴더 `single` / 없음 `none`(`~/scripts`) / 여럿 `mixed`(적용 차단). XML plist만 읽는 작은 파서. 바이너리·깨진 plist에 `jazz.sh`가 있으면 판정을 믿을 수 없으므로 적용 차단. 실제 폴더를 읽는 `readLaunchAgents(dir)`는 앱 런타임의 live 계열에서만 부름 |
+| `src/main/fsGuard.ts` | main의 파일 쓰기 단일 관문(S20). 허용 루트(모드별 userData, 패키징 전 `.dev-home`, 임시 폴더)를 realpath로 맞춰 구분자 경계로 비교, `..`·상대경로·마지막 구성요소가 링크면 거부. 지금은 쓰는 곳이 없고 M4 자동 백업이 씀 |
+| `src/main/health.ts` | 15초마다 `GET /api/ping`, 실패 = 죽음 → `requestRestart()`(POST 중이면 관리자가 바쁨으로 무시) |
+| `src/main/appState.ts` | 화면 배너 재료: 모드, 사이드카 상태(포트·pid·토큰 없음), live 판정, **적용 중 사망 확인**(`diedDuringRequest`를 붙잡아 두었다가 다시 ready가 되면 `/api/config`의 `dirty`·`launchd_broken`을 확인. 둘 다 문제없으면 표시를 지우고, 확인 중 또 죽으면 세대 번호로 오래된 응답을 버림), 사이드카 `location.live`와 main 판정이 다르면 적용 차단 |
+| `src/main/ipcHandlers.ts` | 읽기 채널 4개(`getVersion`·`getConfig`·`getStatus`·`getAppState`) 등록. 모든 핸들러가 먼저 발신 프레임 URL 확인 |
+| `src/main/sidecarManager.ts` | `verifyReady` 옵션 추가: 핸드셰이크 뒤 `GET /api/ping`의 base가 같아야 `ready`(다르면 `base-mismatch`로 중지, 응답 없으면 백오프). 확인 전에는 `connection`·`beginRequest()`를 쓸 수 없음 |
+| `src/main/index.ts` | `requestSingleInstanceLock()`, 모드별 계획(live 계열: 실제 LaunchAgents 판정 → 섞인 상태·설치본 파일 없음이면 사이드카를 띄우지 않고 이유 표시), 프록시·앱 상태·헬스체크·IPC 배선, 세션 CSP는 `cspFor(devServerUrl)` |
+| `src/preload/*` | `window.jazz`: `getVersion`·`getConfig`·`getStatus`·`getAppState`·`onAppState(cb)`(이벤트 객체는 넘기지 않고 해제 함수 반환) |
+| `src/renderer/src/*` | 읽기 화면: 알람 표, pmset·launchd·로그, 배너(sandbox/읽기 전용, 사이드카 상태·`safety-failed` 원인, 섞인 상태, 적용 중 사망, 복사본(`is_live` 거짓), 설정 파일 경고, dirty, pmset 미적용, 등록되지 않은 예약). 편집 없음 |
+
+### 쓰기 IPC를 아직 노출하지 않는 이유
+
+ADR-0001 6절의 `save`·`apply`·`testPlay`·`testStop`은 **M4**에서 추가합니다. 적용은 409 → main 네이티브 확인(S15)·삭제 경고(S17)·자동 백업(S18)과 함께 들어와야 하고, 그 전에 IPC나 타입만 열어 두면 확인 없는 쓰기 경로가 생깁니다. 규칙(S15·S16·S19①)은 `ApiProxy.post`와 단위 테스트로 먼저 고정했습니다.
+
+### 알려진 한계: 멈춘 POST와 암호 창 대기 (M4 후속)
+
+POST는 시간 제한이 없으므로(ADR-0001 5절·S12), 사이드카가 응답도 오류도 없이 멈추면 `beginRequest()`의 "바쁨"이 풀리지 않고 헬스체크 재시작도 막힙니다. 지금은 이것을 관리자 암호 창 대기와 **구분하지 못합니다**. 일부러 끊지 않는 이유는, 클라이언트가 끊어도 사이드카의 작업은 LOCK 안에서 계속돼 상태만 어긋나기 때문입니다. M3에는 쓰기 IPC가 없어 앱에서 이 상황이 생기지 않습니다. M4에서 "적용 중" 표시와 종료 확인(`stop({ force: true })`)을 넣을 때 다음으로 구분할 여지를 둡니다.
+- 진행 시간 표시(경과 초)
+- 대기 중에도 GET `/api/ping`이 응답하는지(GET은 LOCK 밖)를 상태에 함께 노출: ping이 살아 있으면 "응답 대기(암호 창 등)", 죽었으면 "멈춤"
+- 사람이 확인한 뒤에만 강제 종료
+
+### 개발 서버 CSP
+
+`devRendererCsp(url)`은 빌드 CSP에서 두 가지만 풉니다: `script-src`에 `'unsafe-inline'`(React Refresh 프리앰블), `connect-src`에 `'self'`와 개발 서버 웹소켓 origin 하나. `'unsafe-eval'`·와일드카드는 없습니다. main이 개발 서버 응답 헤더로만 붙이고(`hardenSession(…, { csp: cspFor(devServerUrl) })`), 빌드 산출물 meta는 ADR 원문 그대로입니다(`bundle.test.ts`가 임시 빌드에서 확인). 실제 `npm run dev`에서 HMR이 이 CSP로 동작하는지는 **[가정, 사람이 확인]**입니다. 막히면 DevTools 콘솔의 CSP 위반 지시어를 이 함수에만 추가합니다.
+
+### 테스트
+
+| 파일 | 내용 |
+|---|---|
+| `test/apiProxy.test.ts` | S15 `strips confirm_copy from renderer`, S19① `live-readonly rejects all POST`, 허용 목록(`/`·`__proto__` 등 거부), POST 시간 제한 없음·GET 10초, begin/end 짝, 오류에 포트·토큰 없음, 409 → needs-confirm. **계약:** 임시 dev-home의 실제 sandbox 사이드카에 GET 3개 스키마 검증, save·apply(sandbox만), **복사본 base에서 renderer가 맞는 `confirm_copy`를 넣어도 409이고 `calls.log`에 launchctl 0줄**(임시 HOME의 LaunchAgents에 다른 임시 폴더 `jazz.sh` plist). `/api/test`·`/api/stop`은 `jazz.sh`를 `start_new_session`으로 띄워 정리 대상 밖이 되므로 계약 테스트에서 부르지 않음 |
+| `test/liveLocation.test.ts` | S16 `mixed dirs block apply`(판정 → 프록시 apply 거부), single/none, `Program`·`~`·대소문자, 깨진·바이너리 plist, jazz.sh 링크, 임시 폴더 `readLaunchAgents`, 사이드카 목록 불일치 → 차단. 홈은 가짜 문자열이나 임시 폴더 |
+| `test/fsGuard.test.ts` | S20 `writes only under allowed roots`(밖·형제 이름·`..`·링크 탈출·끊어진 링크 거부), `/var`→`/private/var`, src/main의 fs 쓰기 경로는 `fsGuard.ts`뿐(소스 검사: `fs/promises` 전부·namespace/default import·쓰기 함수와 `promises` 이름 import·재내보내기·동적 `import()`·`require()`·`getBuiltinModule()`·쓰기 함수 맨 호출을 금지. 우회 사례마다 회귀 케이스와 대조군). 정적 검사라 변수에 담은 간접 접근은 원리상 못 잡으며, 리뷰로 보완 |
+| `test/bundle.test.ts` | S22 `renderer has no token plumbing`: CI가 테스트를 빌드보다 먼저 돌리므로 **테스트가 직접** `electron-vite` `build()`로 임시 폴더에 빌드한 뒤 renderer·preload에서 `X-Token`·`127.0.0.1`·`localhost:<포트>`·`authHeaders`·`/api/…` 0건. 대조군: main 번들에서는 찾아짐. 로컬 `out/`이 있으면 그것도 검사. 빌드 meta CSP = ADR 원문 |
+| `test/cspDev.test.ts` | 개발/빌드 CSP 분기, 완화 범위 고정 |
+| `test/health.test.ts`·`appState.test.ts`·`ipcHandlers.test.ts`·`schema.test.ts` | 헬스체크, 적용 중 사망 확인, `verifyReady`, IPC 발신자 검증·읽기 채널만, 스키마·배너 |
+| `test/lint.test.ts` | S22 보조: renderer에서 `fetch`·`XMLHttpRequest`·`WebSocket`·`EventSource`·`sendBeacon` 금지(ESLint) |
+
+- 테스트는 실제 `~/Library/LaunchAgents`·`~/scripts`를 읽거나 stat하지 않습니다. live 판정은 문자열 픽스처와 임시 폴더만, 사이드카 계약은 sandbox(임시 HOME + fakebin + 임시 `JAZZ_FAKE_LOG`)만 씁니다.
+
 ## 다음 마일스톤
 
-- **M3:** IPC 함수, `apiProxy`(토큰 주입·`confirm_copy` 제거·`beginRequest()` 사용), `liveLocation.ts`(live 계열 기대 위치 → `expectedLiveBase`), 헬스체크(`requestRestart()`), 읽기 화면
+- **M4:** 편집 폼, 쓰기 IPC(`save`·`apply`·`testPlay`·`testStop`), 409 → 네이티브 확인 뒤 main이 `confirm_copy`를 붙여 재전송, 예약 삭제 경고, 자동 백업(`fsGuard` 사용), 적용 중 종료 확인 → `stop({ force: true })`
 - 전체 계획은 [결정 기록과 마일스톤](../docs/desktop/decisions.md)
