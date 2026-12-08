@@ -131,6 +131,102 @@ describe('WriteFlow', () => {
     expect((await flow.testPlay('x')).ok).toBe(false)
   })
 
+  describe('409 확인 취소 시 방금 만든 백업 삭제 (2026-12-08 결정)', () => {
+    const LOC = { base: '/copy/scripts', live: ['/real/scripts'], is_live: false }
+    /** 409를 흉내 내는 프록시: 확인 함수를 부르고, 거절·오류면 cancelled, 확인이면 200 */
+    function copyProxy(after: 'cancel-flow' | 'network' = 'cancel-flow'): WriteProxy {
+      return {
+        get: (async (op: 'config' | 'status') =>
+          op === 'config' ? { ok: true, value: CONFIG } : { ok: true, value: { pmset: '', agent: AGENT_BOTH, log: '' } }) as WriteProxy['get'],
+        post: async (_op, _payload, opts) => {
+          if (after === 'network') return { ok: false, error: { kind: 'network', message: '설정 서버에 연결하지 못했습니다' } }
+          let ok: boolean
+          try {
+            ok = (await opts?.confirmCopy?.(LOC)) ?? false
+          } catch {
+            ok = false
+          }
+          return ok ? { ok: true, value: OK_POST } : { ok: false, error: { kind: 'cancelled', message: '복사본 적용을 취소했습니다' } }
+        },
+      }
+    }
+    function flowWith(over: Partial<WriteFlowDeps>) {
+      const removed: string[] = []
+      const cleared: string[] = []
+      const logs: string[] = []
+      const flow = new WriteFlow({
+        proxy: copyProxy(),
+        mode: 'sandbox',
+        labelPrefix: P,
+        confirmVanishing: async () => true,
+        confirmCopy: async () => false,
+        backup: () => '/ud/backups/20261208-200000-000',
+        removeBackup: (d) => void removed.push(d),
+        onBackupRemoved: (d) => void cleared.push(d),
+        log: (s) => void logs.push(s),
+        ...over,
+      })
+      return { flow, removed, cleared, logs }
+    }
+
+    it('취소 → 방금 만든 백업 하나만 지우고 결과는 cancelled (backup 필드 없음)', async () => {
+      const t = flowWith({})
+      const r = await t.flow.apply(EXAMPLE_DATA)
+      expect(r).toStrictEqual({ ok: false, error: { kind: 'cancelled', message: '복사본 적용을 취소했습니다' } })
+      expect(t.removed).toStrictEqual(['/ud/backups/20261208-200000-000'])
+      expect(t.cleared).toStrictEqual(['/ud/backups/20261208-200000-000'])
+    })
+
+    it('대화상자 오류(fail-closed 취소)도 같은 취소로 보고 지움', async () => {
+      const t = flowWith({
+        confirmCopy: async () => {
+          throw new Error('dialog failed')
+        },
+      })
+      const r = await t.flow.apply(EXAMPLE_DATA)
+      expect(r.ok === false && r.error.kind).toBe('cancelled')
+      expect(t.removed).toHaveLength(1)
+    })
+
+    it('확인하고 재전송하면 백업 유지', async () => {
+      const t = flowWith({ confirmCopy: async () => true })
+      const r = await t.flow.apply(EXAMPLE_DATA)
+      expect(r.ok && r.value.backup).toBe('/ud/backups/20261208-200000-000')
+      expect(t.removed).toStrictEqual([])
+    })
+
+    it('삭제가 실패해도 결과는 cancelled, 남은 폴더와 이유를 결과·로그에 남김', async () => {
+      const t = flowWith({
+        removeBackup: () => {
+          throw new Error('권한 없음')
+        },
+      })
+      const r = await t.flow.apply(EXAMPLE_DATA)
+      expect(r.ok).toBe(false)
+      if (!r.ok) {
+        expect(r.error.kind).toBe('cancelled')
+        expect(r.error.backup).toBe('/ud/backups/20261208-200000-000')
+        expect(r.error.message).toContain('권한 없음')
+      }
+      expect(t.cleared).toStrictEqual([])
+      expect(t.logs.join('\n')).toContain('권한 없음')
+    })
+
+    it('다른 실패(네트워크 등)·S17 취소에서는 지우지 않음', async () => {
+      const net = flowWith({ proxy: copyProxy('network') })
+      const r1 = await net.flow.apply(EXAMPLE_DATA)
+      expect(r1.ok === false && r1.error).toMatchObject({ kind: 'network', backup: '/ud/backups/20261208-200000-000' })
+      expect(net.removed).toStrictEqual([])
+      // S17 취소: 백업 전이라 지울 것도 없음
+      let backups = 0
+      const s17 = flowWith({ confirmVanishing: async () => false, backup: () => (backups++, '/ud/backups/x') })
+      const r2 = await s17.flow.apply(withoutSleep)
+      expect(r2.ok === false && r2.error.kind).toBe('cancelled')
+      expect(backups).toBe(0)
+      expect(s17.removed).toStrictEqual([])
+    })
+  })
+
   it('쓰기 작업은 한 번에 하나 (두 번 눌러도 대화상자·백업이 두 번 생기지 않음)', async () => {
     let release: (v: boolean) => void = () => {}
     const { flow, log } = setup({ confirmVanishing: () => new Promise<boolean>((r) => (release = r)) })

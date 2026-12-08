@@ -167,6 +167,13 @@ export class AppStateStore {
     this.#emit()
   }
 
+  /** 그 백업을 지웠을 때(409 확인 취소). 지금 표시 중인 것이 그 폴더면 지웁니다 */
+  clearLastBackup(dir: string): void {
+    if (this.#lastBackup !== dir) return
+    this.#lastBackup = undefined
+    this.#emit()
+  }
+
   #refreshPending(): void {
     const first = this.#posts[0]
     if (!first) {

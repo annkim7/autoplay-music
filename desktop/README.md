@@ -299,7 +299,7 @@ main WriteFlow (writeFlow.ts)
   5. S18 자동 백업 <userData>/backups/<시각>/ (FsGuard) ─ 실패 → 끝 (POST 없음)
   6. ApiProxy.post('apply')  ─ 200 → 완료(백업 경로 함께)
                               └ 409 needs_confirm → 네이티브 확인(base·live 경로)
-                                   ├ 취소 → 끝 (재전송 없음)
+                                   ├ 취소 → 5단계 백업 하나 삭제 → 끝 (재전송 없음)
                                    └ 확인 → 409의 location으로 confirm_copy를 붙여 한 번만 재전송
   ▼
 사이드카(jazz_settings.py) — 검증·롤백·409 가드·LOCK은 그대로
@@ -327,7 +327,7 @@ main WriteFlow (writeFlow.ts)
 |---|---|---|
 | S15 | renderer 값은 검증 단계와 프록시에서 두 번 지움. 409 → 네이티브 확인 → 서버 `location`으로 한 번 재전송 | `apiProxy.test.ts › adds confirm_copy only after native confirm`, `applySmoke.test.ts › smoke: 409 cancel changes nothing` |
 | S17 | 등록된 예약 대비 사라지는 예약이 있으면 네이티브 확인. 취소 → 백업·POST 없음 | `vanishing.test.ts`, `applySmoke.test.ts › delete warning cancel` |
-| S18 | 적용 직전 백업, 실패하면 적용 안 함. 20개. 패키징 전 dev-home 아래 | `backup.test.ts › creates snapshot before apply` / `› keeps 20` / `› sandbox backups stay under dev-home` |
+| S18 | 적용 직전 백업, 실패하면 적용 안 함. 20개. 패키징 전 dev-home 아래. **409 확인에서 취소하면(대화상자 오류 포함) 그 적용을 위해 만든 백업 하나만 지움**(2026-12-08 결정, `BackupStore.remove`: 이 루트 바로 아래·이름 규칙에 맞는 폴더만, FsGuard 경유). 지우지 못해도 결과는 "취소" 그대로이고 남은 폴더와 이유를 결과·로그에 남김. 확인 뒤 재전송·그 밖의 실패(400·네트워크·500)는 요청이 서버에 닿았거나 닿았을 수 있어 백업을 남김. 보관 개수 정리(prune)는 `create` 안에서 이미 끝나므로, 취소로 새 폴더를 지워도 그때 정리된 옛 백업은 돌아오지 않음(결정대로 "방금 만든 하나만" 지움) | `backup.test.ts › creates snapshot before apply` / `› keeps 20` / `› sandbox backups stay under dev-home` / `› remove: 이 루트 바로 아래의 백업 폴더 하나만 지움 (409 취소용), …`, `writeFlow.test.ts › 409 확인 취소 시 방금 만든 백업 삭제 (2026-12-08 결정)` 5건, `applySmoke.test.ts › smoke: 409 cancel changes nothing`(백업 0개) |
 | S16·S19① | 섞인 상태 = 사이드카 `--readonly` + 프록시 `live-readonly`. 쓰기 흐름도 대화상자·백업 전에 거부, 폼 버튼은 꺼지고 이유 표시 | `writeFlow.test.ts`, `draft.test.ts`(쓰기 버튼), 기존 `live-readonly rejects all POST`·`mixed dirs block apply` |
 | S12 | 아래 "종료" | `quitGuard.test.ts` |
 
@@ -349,7 +349,7 @@ main WriteFlow (writeFlow.ts)
 ### 409 취소 스모크 (Vitest 통합)
 
 Playwright가 없으므로 `test/applySmoke.test.ts`가 **실제 sandbox 사이드카**(임시 dev-home + fakebin + 임시 `JAZZ_FAKE_LOG`)와 main 쪽 흐름(ApiProxy + WriteFlow + 가짜 대화상자 + 실제 BackupStore)을 돌립니다.
-- `smoke: 409 cancel changes nothing`: 복사본 base(임시 HOME의 LaunchAgents에 다른 임시 폴더 `jazz.sh`) → 409 → 취소 → `calls.log`의 launchctl 0줄, `alarms.json` 바이트 그대로, `applied.json` 없음. **백업은 첫 POST 전에 만들므로 1개 남습니다**(API 값만, 아무것도 바꾸지 않음).
+- `smoke: 409 cancel changes nothing`: 복사본 base(임시 HOME의 LaunchAgents에 다른 임시 폴더 `jazz.sh`) → 409 → 취소 → `calls.log`의 launchctl 0줄, `alarms.json` 바이트 그대로, `applied.json` 없음, **백업 0개**(첫 POST 전에 만든 백업을 취소 뒤 지움).
 - `delete warning cancel`: 이미 등록된 예약(임시 HOME plist) 중 하나를 지우고 적용 → 경고 → 취소 → POST·백업·launchctl 모두 0.
 - 확인: 백업 폴더가 생긴 뒤 409 → 확인 → 재전송, launchctl 기록은 모두 `com.jazzdev.jazz.*`, plist는 임시 HOME 안.
 - `/api/test`·`/api/stop`은 `jazz.sh`를 정리 대상 밖으로 띄우므로 통합 테스트에서 부르지 않고 `writeFlow.test.ts`(가짜 프록시)로만 확인합니다.
@@ -359,7 +359,6 @@ Playwright가 없으므로 `test/applySmoke.test.ts`가 **실제 sandbox 사이�
 
 | 한계 | 영향 | 비고 |
 |---|---|---|
-| **409(복사본)에서 취소해도 스냅샷 1개가 남음** (현재 동작으로 고정, `applySmoke.test.ts`가 1개임을 단언) | 20개 보관에 하나 들어감 | 첫 POST 전에 백업해야 하므로. 바뀐 것은 없음. 남길지·취소 시 방금 폴더만 지울지는 남경 님 결정 대기 |
 | ping 주기가 15초 | 응답 대기/없음 구분이 최대 15초 늦음 | 표시 전용이라 헬스체크 주기를 그대로 씀 |
 | 사라지는 예약 판정은 `/api/status`의 `agent` 텍스트 형식에 기댐 | 형식이 바뀌면 경고가 빠질 수 있음 | 기존 파일 0줄 변경 원칙 때문에 서버에 새 필드를 넣지 않음. `parseAgentLabels` 테스트로 형식 고정 |
 | 저장(초안)에는 백업이 없음 | 저장 전 `alarms.json` 초안은 남지 않음 | S18은 "적용 전"만. 필요하면 결정 |

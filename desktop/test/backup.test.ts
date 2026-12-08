@@ -148,6 +148,33 @@ describe('backup (S18)', () => {
     expect(store.list()).toStrictEqual([])
   })
 
+  it('remove: 이 루트 바로 아래의 백업 폴더 하나만 지움 (409 취소용), 루트·다른 위치·이름 규칙 밖·링크는 거부', () => {
+    const { devHome, userData, guard } = devHomeSetup()
+    const root = backupRoot({ packaged: false, userData, devHome })
+    let t = new Date(2026, 11, 8, 20, 0, 0, 0).getTime()
+    const store = new BackupStore({ root, guard, now: () => new Date(t) })
+    const keep = store.create(snap())
+    t += 1000
+    const drop = store.create(snap())
+    mkdirSync(join(root, 'notes'))
+    const outside = tempRoot('autoplay-jazz-bk-rm-outside-')
+    writeFileSync(join(outside, 'keep.txt'), 'x')
+    symlinkSync(outside, join(root, '20000101-000000-000'))
+
+    expect(() => store.remove(root)).toThrow()
+    expect(() => store.remove(join(root, 'notes'))).toThrow(/백업 폴더만/)
+    expect(() => store.remove(join(userData, '20261208-200000-000'))).toThrow(/백업 폴더만/)
+    expect(() => store.remove(`${drop}/x/..`)).toThrow(/\.\./)
+    expect(existsSync(drop)).toBe(true)
+    expect(() => store.remove(join(root, '20000101-000000-000'))).toThrow(/S20/)
+    expect(existsSync(join(outside, 'keep.txt'))).toBe(true)
+
+    store.remove(drop)
+    expect(existsSync(drop)).toBe(false)
+    expect(existsSync(keep)).toBe(true)
+    expect(existsSync(join(root, 'notes'))).toBe(true)
+  })
+
   it('backupName: 정렬 가능한 YYYYMMDD-HHMMSS-mmm', () => {
     expect(backupName(new Date(2026, 0, 2, 3, 4, 5, 6))).toBe('20260102-030405-006')
   })

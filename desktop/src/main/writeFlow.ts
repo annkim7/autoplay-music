@@ -11,8 +11,10 @@
  *
  * - 확인 함수(대화상자)와 백업은 주입합니다(테스트에서 가짜로).
  * - 쓰기 작업은 한 번에 하나만(두 번 눌러 대화상자·백업이 두 번 생기지 않게). 사이드카 쪽 LOCK과는 별개입니다.
- * - 복사본(409)에서 취소해도 5단계의 백업은 이미 만들어져 있습니다(첫 POST 전에 만들어야 하므로). 이 백업에는
- *   API로 받은 값만 있고 아무것도 바뀌지 않았습니다.
+ * - 복사본(409) 확인에서 취소하면(대화상자 오류 포함) 5단계에서 만든 백업 **하나만** 지웁니다(2026-12-08 결정,
+ *   아무것도 바뀌지 않았으므로). 지우지 못해도 결과는 "취소" 그대로이고 남은 폴더를 결과·로그에 남깁니다.
+ *   확인 뒤 재전송한 경우와 그 밖의 실패(400·네트워크·500 등)는 백업을 남깁니다(요청이 서버에 닿았거나 닿았을 수
+ *   있어 복구 재료가 필요). S17 취소는 백업 전이라 지울 것이 없습니다.
  * - electron을 import하지 않습니다.
  */
 import { parseAlarmInput, parseSettingsInput } from '../shared/schema'
@@ -42,6 +44,14 @@ export interface WriteFlowDeps {
   readonly backup: (s: BackupSnapshot) => string
   /** 백업을 만들었을 때(앱 상태의 lastBackup) */
   readonly onBackup?: (dir: string) => void
+  /**
+   * 409 확인에서 취소했을 때 방금 만든 백업 폴더 하나를 지움(2026-12-08 결정). 실패하면 예외.
+   * 없으면 지우지 않습니다.
+   */
+  readonly removeBackup?: (dir: string) => void
+  /** 백업을 지웠을 때(앱 상태의 lastBackup 정리) */
+  readonly onBackupRemoved?: (dir: string) => void
+  readonly log?: (s: string) => void
 }
 
 const fail = (kind: ApiError['kind'], message: string, extra: Partial<ApiError> = {}): { ok: false; error: ApiError } => ({
@@ -136,9 +146,39 @@ export class WriteFlow {
       }
       this.#d.onBackup?.(dir)
       // 6. 적용 (409 → 네이티브 확인 → 한 번 재전송은 프록시)
-      const r = await this.#d.proxy.post('apply', next, { confirmCopy: this.#d.confirmCopy })
+      // 취소가 409 확인에서 나왔는지 직접 기록합니다(대화상자 오류로 인한 fail-closed 취소 포함).
+      let copyCancelled = false
+      const confirmCopy = async (loc: Location): Promise<boolean> => {
+        try {
+          const ok = await this.#d.confirmCopy(loc)
+          if (!ok) copyCancelled = true
+          return ok
+        } catch (e) {
+          copyCancelled = true
+          throw e
+        }
+      }
+      const r = await this.#d.proxy.post('apply', next, { confirmCopy })
+      if (!r.ok && r.error.kind === 'cancelled' && copyCancelled) return this.#dropBackup(dir, r.error)
       return r.ok ? { ok: true, value: { ...r.value, backup: dir } } : { ok: false, error: { ...r.error, backup: dir } }
     })
+  }
+
+  /**
+   * 409 확인 취소: 아무것도 바뀌지 않았으므로 이 적용을 위해 만든 백업 하나를 지웁니다(2026-12-08 결정).
+   * 지우지 못해도 결과는 "취소" 그대로 두고(적용은 일어나지 않았음) 남은 폴더와 이유를 결과·로그에 남깁니다.
+   */
+  #dropBackup(dir: string, err: ApiError): { ok: false; error: ApiError } {
+    if (!this.#d.removeBackup) return { ok: false, error: { ...err, backup: dir } }
+    try {
+      this.#d.removeBackup(dir)
+      this.#d.onBackupRemoved?.(dir)
+      return { ok: false, error: err }
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e)
+      ;(this.#d.log ?? ((s: string) => console.error(s)))(`writeFlow: 409 취소 뒤 백업을 지우지 못했습니다: ${why}`)
+      return { ok: false, error: { ...err, message: `${err.message} (적용 전 백업을 지우지 못해 남아 있습니다: ${why})`, backup: dir } }
+    }
   }
 
   #readonly(): { ok: false; error: ApiError } | undefined {

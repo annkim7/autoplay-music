@@ -172,6 +172,20 @@ export class BackupStore {
     return dir
   }
 
+  /**
+   * 백업 폴더 **하나**를 지웁니다(2026-12-08 결정: 409 확인에서 취소하면 그 적용을 위해 만든 백업을 지움).
+   * 이 루트 바로 아래이고 이름 규칙에 맞는 폴더만 받습니다. 루트·다른 위치·링크·파일은 거부(FsGuard.removeTree도 거부).
+   * 실패하면 예외를 던집니다(호출자가 결과에 남김).
+   */
+  remove(dir: string): void {
+    if (!posix.isAbsolute(dir) || dir.split('/').includes('..')) throw new Error('백업 폴더는 ..가 없는 절대경로여야 합니다')
+    const d = posix.normalize(dir)
+    if (posix.dirname(d) !== this.#root || !BACKUP_NAME_RE.test(posix.basename(d))) {
+      throw new Error('이 백업 루트 바로 아래의 백업 폴더만 지웁니다')
+    }
+    this.#guard.removeTree(d)
+  }
+
   /** 보관 개수를 넘는 오래된 백업을 지웁니다(FsGuard 경유, 이름 규칙에 맞는 폴더만). */
   prune(): void {
     const all = this.list()

@@ -193,6 +193,12 @@ function startApp(): void {
       return backups.create(s)
     },
     onBackup: (dir) => store.setLastBackup(dir),
+    // 409 확인에서 취소하면 그 적용을 위해 만든 백업 하나만 지움(2026-12-08 결정, FsGuard 경유)
+    removeBackup: (dir) => {
+      if (!backups) throw new Error(backupError ?? '백업 위치를 준비하지 못했습니다')
+      backups.remove(dir)
+    },
+    onBackupRemoved: (dir) => store.clearLastBackup(dir),
   })
   writeFlow = flow
 

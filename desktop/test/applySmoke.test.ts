@@ -76,6 +76,7 @@ async function setup(opts: { copyBase?: boolean; registered?: boolean; copyAnswe
     confirmCopy: async (loc) => (asked.copy.push(loc), opts.copyAnswer ?? false),
     confirmVanishing: async (items) => (asked.vanish.push([...items]), opts.vanishAnswer ?? false),
     backup: (s) => store.create(s),
+    removeBackup: (d) => store.remove(d), // 409 확인 취소 시 방금 만든 백업만 지움(2026-12-08 결정)
   })
   const alarmsJson = join(scripts, 'alarms.json')
   return { sb, mgr, flow, store, asked, applyPosts, other, scripts, agents, alarmsJson, before: readFileSync(alarmsJson) }
@@ -91,14 +92,16 @@ describe('적용 스모크 (실제 sandbox 사이드카 · 임시 dev-home)', ()
       expect(r.ok === false && r.error.kind).toBe('cancelled')
       // 네이티브 확인에는 서버 409의 base·live
       expect(t.asked.copy).toStrictEqual([{ base: t.scripts, live: [t.other], is_live: false }])
-      // 첫 전송에는 confirm_copy 없음, 취소했으므로 재전송 없음
+      // 첫 전송에는 confirm_copy 없음(그 시점엔 백업이 이미 있음), 취소했으므로 재전송 없음
       expect(t.applyPosts).toStrictEqual([{ backups: 1, confirmCopy: undefined }])
+      expect(r.ok ? 'ok' : r.error.backup).toBeUndefined() // 지웠으므로 결과에 백업 경로 없음
       // 아무것도 바뀌지 않음: launchctl 0줄, alarms.json 그대로, 적용 기록 없음
       expect(launchctlLines(t.sb.fakeLog)).toStrictEqual([])
       expect(readFileSync(t.alarmsJson).equals(t.before)).toBe(true)
       expect(existsSync(join(t.scripts, 'state', 'applied.json'))).toBe(false)
-      // 백업은 첫 POST 전에 만들어지므로 409 취소에도 1개 남음(API로 받은 값만, 아무것도 바꾸지 않음)
-      expect(t.store.list()).toHaveLength(1)
+      // 409 확인에서 취소하면 그 적용을 위해 만든 백업을 지움(2026-12-08 결정) → 0개, 백업 루트는 남음
+      expect(t.store.list()).toStrictEqual([])
+      expect(existsSync(t.store.root)).toBe(true)
     } finally {
       await t.mgr.stop()
     }
@@ -130,7 +133,7 @@ describe('적용 스모크 (실제 sandbox 사이드카 · 임시 dev-home)', ()
     try {
       const r = await t.flow.apply(EXAMPLE_DATA)
       expect(r.ok && r.value).toMatchObject({ httpStatus: 200, ok: true })
-      // 409 → 확인 → 한 번 재전송. 두 전송 모두 백업이 생긴 뒤
+      // 409 → 확인 → 한 번 재전송. 두 전송 모두 백업이 생긴 뒤, 확인했으므로 백업은 남음
       expect(t.applyPosts).toStrictEqual([
         { backups: 1, confirmCopy: undefined },
         { backups: 1, confirmCopy: { base: t.scripts, live: [t.other] } },
