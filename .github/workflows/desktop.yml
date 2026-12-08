@@ -1,0 +1,71 @@
+# Electron 데스크톱 앱(desktop/) CI. 기존 test.yml은 그대로 두고 이 파일만 추가합니다(안전 규칙 S3).
+name: desktop
+on:
+  push:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/**'
+      # test/csp.test.ts가 ADR-0001 원문으로 CSP를 고정하므로 ADR만 바뀌어도 돌립니다.
+      - 'docs/adr/**'
+      - 'jazz.sh'
+      - 'jazz_settings.py'
+      - 'jazz_settings.html'
+      - 'jazz_app.py'
+      - '*.command'
+      - 'tests/**'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/**'
+      # test/csp.test.ts가 ADR-0001 원문으로 CSP를 고정하므로 ADR만 바뀌어도 돌립니다.
+      - 'docs/adr/**'
+      - 'jazz.sh'
+      - 'jazz_settings.py'
+      - 'jazz_settings.html'
+      - 'jazz_app.py'
+      - '*.command'
+      - 'tests/**'
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # legacy-unchanged가 기준 커밋 d48489a와 비교하려면 전체 이력이 필요합니다.
+          fetch-depth: 0
+
+      # 안전 규칙 S2: 기존 파일이 v4.0(d48489a)에서 한 줄도 바뀌지 않았는지.
+      # pathspec이 desktop/ 기준으로 풀리지 않도록 저장소 루트에서 실행합니다.
+      - name: legacy-unchanged
+        working-directory: ${{ github.workspace }}
+        run: git diff --exit-code d48489a -- jazz.sh jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/
+
+      # 안전 규칙 S4: 워크플로에 실제 시스템 명령 이름이 0건인지.
+      # 이 step 자체가 걸리지 않도록 검색어를 조각으로 조립합니다.
+      - name: no-system-commands-in-workflows
+        working-directory: ${{ github.workspace }}
+        run: |
+          pat="$(printf '%s%s|%s%s|%s%s' laun chctl pm set osa script)"
+          if grep -rnE "$pat" .github/workflows; then
+            echo "::error::.github/workflows에 금지된 명령 이름이 있습니다 (S4)"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: desktop/.nvmrc
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build

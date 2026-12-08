@@ -56,6 +56,12 @@
 - **AI의 실제 launchd 읽기:** `launchctl list`와 `launchctl print`는 허용합니다. 쓰기와 `bootout`·`load`(및 `unload`·`bootstrap`)는 계속 금지합니다. 테스트 러너와 CI 안에서는 읽기도 하지 않습니다(S4). 같은 스냅샷의 `pmset -g sched`와 `stat`는 읽기 전용이므로 함께 허용합니다.
 - **범위:** 사람이 `sidecar.py --live`를 직접 실행하는 것은 범위 밖입니다. `jazz_settings.py`를 직접 실행하는 것과 같고, 앱이 띄운 `--live`만 안전 규칙과 ADR의 대상입니다([ADR-0001](../adr/0001-electron-python-communication.md#7-신뢰-경계), [ADR-0002](../adr/0002-data-dir-and-safety-rules.md#10-범위와-읽기-전용-확인-2026-12-07-결정)).
 
+### M1 결정 (2026-12-07)
+
+- **Electron `utilityProcess`:** S7에서 막는 것을 유지합니다. 현재 쓰는 곳이 없습니다. 나중에 쓰게 되면 sandbox env가 빠지지 않도록 `src/main/proc.ts`에만 넣습니다.
+- **개발 서버 CSP:** M1에서는 넣지 않습니다. 확인은 `npm run build && npm run preview`로 합니다. 개발 서버 전용 완화 CSP는 **M3**에서 도입합니다(실제 renderer 의존성이 들어오는 시점).
+- **S4 시점:** [안전 규칙 S4](safety-rules.md)의 시점을 `M1(워크플로 grep·HOME 격리) · M2a(PATH 첫 항목 fakebin)`으로 나눴습니다. `desktop/dev/fakebin`이 M2a 산출물이기 때문입니다.
+
 ## 마일스톤 (한 단계 = PR 하나)
 
 #27 반론 댓글 3절의 갱신본입니다. M2는 리뷰 지적(🟡9)에 따라 M2a·M2b로 나눴습니다.
@@ -64,7 +70,7 @@
 |---|---|---|---|
 | **M0** 준비 | ADR 0001~0003, [안전 규칙](safety-rules.md), 이 문서. **Q7 번들 ID·Q9 확정** | ADR-0001에 신뢰 경계, ADR-0002에 위험 시나리오 표. 안전 규칙 S1~S24 승인됨(2026-12-07). 기존 파일 변경 0줄 | — |
 | **M1** 골격 | electron-vite 골격, 보안 기본값, Fuses, CI `desktop` job, `src/main/proc.ts` 골격 | 빈 창이 뜸. `npm run typecheck && npm run lint && npm test && npm run build` 통과. ESLint의 `child_process` 제한 동작. CSP 위반 0건. 기존 `test` job 그대로 통과 | M0 |
-| **M2a** 사이드카 | `desktop/python/sidecar.py`(모드 필수, import 전 안전장치, 호환성 검사, import 후 재확인, `--readonly`의 `ReadOnlyH`, 핸드셰이크, stdin 감시), `desktop/dev/fakebin`, `.dev-home` 준비 스크립트 | `test_sidecar.py`(unittest): 종료 10·20·21 / 우회 시도 4종 모두 종료 20 / import 후 재확인 / 임의 포트에서 Host 검사·토큰·409 동작 / `--readonly`면 모든 POST 403 / `getpass` 환경변수 우선 회귀 / stdin EOF → 종료 | M1 |
+| **M2a** 사이드카 | `desktop/python/sidecar.py`(모드 필수, import 전 안전장치, 호환성 검사, import 후 재확인, `--readonly`의 `ReadOnlyH`, 핸드셰이크, stdin 감시), `desktop/dev/fakebin`, `.dev-home` 준비 스크립트 | `test_sidecar.py`(unittest): 종료 10·20·21 / 우회 시도 4종 모두 종료 20 / import 후 재확인 / 임의 포트에서 Host 검사·토큰·409 동작 / `--readonly`면 모든 POST 403 / `getpass` 환경변수 우선 회귀 / stdin EOF → 종료. **S4:** PATH 첫 항목이 fakebin인지 단언 | M1 |
 | **M2b** 관리자 | `SidecarManager`(백오프, 바쁨·죽음 구분, 자식만 정리, 모드 강제), `safety.ts` | Vitest: `--sandbox` 없으면 거부, 패키징 전 `live` 불가, POST 중 재시작 없음, 종료 후 고아 프로세스 0, live 핸드셰이크 `base` 불일치 시 중지, 실제 시스템 mtime 가드. 로컬 스냅샷 절차 확정(S1 ②) | M2a |
 | **M3** 프록시·읽기 화면 | IPC 함수, `apiProxy`(토큰 주입·`confirm_copy` 제거·적용은 시간제한 없음), zod 스키마, 설정·상태 읽기 화면과 배너(복사본·dirty·pmset·broken) | 계약 테스트(sandbox의 실제 `jazz_settings`에 모든 엔드포인트 호출 → zod 검사). renderer 번들에서 토큰 grep 0건 | M2b |
 | **M4** 편집·적용 | 편집 폼, 저장·적용, 409 → 네이티브 대화상자, 예약 삭제 경고, 적용 전 자동 백업, 암호 창 대기 표시, dirty·broken 배너, 닫기 전 미저장 확인 | **E2E 스모크(PR 필수):** 409 취소 → `calls.log`의 launchctl 0줄. 삭제 경고 취소 → 0줄. 백업 폴더 생성. 폼 "초안" / Tray "적용됨" 문구 구분 | M3 |
