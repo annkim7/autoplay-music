@@ -27,7 +27,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 | **S9** | `mode=sandbox`이면 `--sandbox`가 빠진 사이드카 실행을 **예외로 거부** | 단위 테스트 | `sidecarManager.test.ts › rejects spawn without --sandbox` | M2b |
 | **S10** | 사이드카는 import **전에** 안전장치(HOME≠실제 홈이고 HOME이 실제 `~/scripts` 안이 아님(대소문자 무시), 명령 3개가 fakebin 안, **옵션 B**: sandbox `--base`=`$HOME/scripts`이고 `$HOME/scripts` 트리 안에 심볼릭 링크 없음, `LOGNAME`·`USER`=`jazzdev`)를, import **후에** `j.AGENTS`·`j.PREFIX`를 검사. 하나라도 어긋나면 종료 20 | unittest: ADR-0002 위험 시나리오 표의 우회 시도 4종이 모두 종료 20, 서버 미기동 | `test_sidecar.py › TestTripwire.test_real_home_real_path` / `test_fake_home_real_path` / `test_real_home_fake_path` / `test_real_logname` / `test_prefix_recheck_after_import` / `test_symlinked_real_scripts_closed` / `test_other_install_dir_blocked_before_import` / `test_file_symlink_inside_base_blocked` / `test_inner_symlinks_rejected_without_following` / `test_home_inside_real_scripts_rejected` / `test_home_case_variant_of_real_home_rejected` | M2a |
 | **S11** | 모드 인자(`--sandbox`·`--live`)가 없으면 종료 21, 구버전 설치본이면 종료 10. 10·20·21은 재시작하지 않음 | unittest + Vitest | `test_sidecar.py › test_missing_mode_exits_21`, `› test_old_install_exits_10`, `sidecarManager.test.ts › no restart on exit 10/20/21` | M2a · M2b |
-| **S12** | 적용(POST)이 진행 중이면 사이드카 재시작·SIGTERM 금지. 앱 종료 시 **앱이 띄운 자식 pid만** 정리(stdin 닫기 → SIGTERM → 3초 → SIGKILL). 8765의 외부 서버는 건드리지 않음 | Vitest 통합: 가짜 `osascript`가 `sleep 30`인 동안 재시작 없음. 종료 후 `ps`로 고아 0 | `sidecarManager.test.ts › no restart while POST in flight`, `› no orphans after quit` | M2b |
+| **S12** | 적용(POST)이 진행 중이면 사이드카 재시작·SIGTERM 금지. 앱 종료 시 **앱이 띄운 자식 pid만** 정리(stdin 닫기 → SIGTERM → 3초 → SIGKILL). 8765의 외부 서버는 건드리지 않음 | Vitest 통합: 가짜 `osascript`가 `sleep 30`인 동안 재시작 없음. 종료 후 `process.kill(pid, 0)`로 고아 0 (테스트도 `child_process`를 쓸 수 없음, S7) | `sidecarManager.test.ts › no restart while POST in flight`, `› no orphans after quit` | M2b |
 | **S13** | sandbox 대상 폴더(`desktop/.dev-home/scripts`)는 **복사본**. 심볼릭 링크 금지(`BASE`가 `resolve()`로 worktree가 됨). `.dev-home`은 gitignore | 준비 스크립트 테스트 | `test_sidecar.py › TestDevHome` | M2a |
 | **S14** | 배포 앱에 `dev/fakebin`·`.dev-home`이 들어가지 않는다 | `npx asar list` + `ls Contents/Resources`에서 0건 | M7 패키징 검사 | M7 |
 
@@ -39,7 +39,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 | **S16** | live 위치가 여러 폴더("섞인 상태")면 적용을 막는다. `live`에서 핸드셰이크의 `location.base`가 main의 판정과 다르면 사이드카를 멈춘다. `is_live`가 거짓이면 복사본 배너를 띄우고 409 → 네이티브 확인 흐름만 허용한다(사이드카 종료 22는 두지 않음, ADR-0001) | plist 파싱 단위 테스트 + 핸드셰이크 검증 단위 테스트 | `liveLocation.test.ts › mixed dirs block apply`, `sidecarManager.test.ts › live handshake base mismatch stops sidecar` | M2b · M3 |
 | **S17** | 적용 전, 사라지는 예약이 있으면 네이티브 확인을 받는다 | sandbox E2E: 알람 삭제 후 적용 → 경고 → 취소 → launchctl 0줄 | E2E `delete warning cancel` | M4 |
 | **S18** | 적용 전 자동 백업(`~/Library/Application Support/Autoplay Jazz/backups/<시각>/`, 20개 보관). **백업 루트는 모드를 따른다**: 패키징 전에는 `app.setPath('userData', …)`로 `.dev-home` 아래로 분리해, sandbox 백업이 실제 백업 폴더에 섞이지 않게 한다. 복구는 안내만 하고 앱이 `launchctl`을 직접 실행하지 않는다 | 백업 폴더 생성·보관 개수·루트 경로 단위 테스트 | `backup.test.ts › creates snapshot before apply`, `› keeps 20`, `› sandbox backups stay under dev-home` | M4 |
-| **S19** | `live-readonly`에서는 세 겹으로 막는다: ① main 프록시가 `save`·`apply`·`test`·`stop`을 **모두 거부**, ② 사이드카 `--readonly`가 모든 POST를 403으로 거부(`ReadOnlyH`), ③ `spawnChild`가 `jazz.sh` 실행을 **거부**(Tray 재생·정지 비활성). 실제 HOME·PATH라 정지만 해도 실제 `state/`·`jazz.log`·Brave 탭이 바뀌기 때문. 참고: GET `/api/config`도 깨진 `alarms.json`의 이름을 바꿀 수 있음(기존 동작, ADR-0002 "감수할 점") | 단위 테스트 + unittest + 메뉴 템플릿 스냅샷 | `apiProxy.test.ts › live-readonly rejects all POST`, `test_sidecar.py › test_readonly_rejects_post`, `proc.test.ts › live-readonly refuses jazz.sh`, `tray.test.ts › play/stop disabled in live-readonly` | M2a · M3 · M5 |
+| **S19** | `live-readonly`에서는 세 겹으로 막는다: ① main 프록시가 `save`·`apply`·`test`·`stop`을 **모두 거부**, ② 사이드카 `--readonly`가 모든 POST를 403으로 거부(`ReadOnlyH`), ③ `spawnChild`가 `jazz.sh` 실행을 **거부**(Tray 재생·정지 비활성). ③의 이름 비교는 **대소문자를 무시**한다(macOS 기본 볼륨은 대소문자를 구분하지 않으므로 `Jazz.sh`·`JAZZ.SH`도 같은 파일). 실제 HOME·PATH라 정지만 해도 실제 `state/`·`jazz.log`·Brave 탭이 바뀌기 때문. 참고: GET `/api/config`도 깨진 `alarms.json`의 이름을 바꿀 수 있음(기존 동작, ADR-0002 "감수할 점") | 단위 테스트 + unittest + 메뉴 템플릿 스냅샷 | `apiProxy.test.ts › live-readonly rejects all POST`, `test_sidecar.py › test_readonly_rejects_post`, `proc.test.ts › live-readonly refuses jazz.sh`, `tray.test.ts › play/stop disabled in live-readonly` | M2a · M3 · M5 |
 | **S20** | 앱은 `~/scripts`의 파일을 **직접 쓰지 않는다**(설치·복사·업데이트 안 함). 바뀌는 것은 Python API를 거친 결과뿐 | main 코드의 fs 쓰기 경로가 모드별 `userData`(패키징 전에는 `.dev-home` 아래)·`.dev-home`·임시 폴더뿐인지 리뷰. 쓰기 함수를 한 모듈로 모으고 경로 단언 | `fsGuard.test.ts › writes only under allowed roots` | M3 |
 
 ## D. 토큰과 renderer
@@ -86,7 +86,7 @@ stat -f '%m %N' ~/Library/LaunchAgents/*jazz*.plist ~/scripts/alarms.json
 ```
 
 - 라벨 목록에 `com.jazzdev.jazz.*`가 나타나도 위반입니다. sandbox 라벨이 실제 launchd에 올라갔다는 뜻입니다.
-- `launchctl print`의 필드 이름(`program`, `arguments`, `path`)은 **[가정, M2b에서 실제 출력으로 확정]**입니다.
+- `launchctl print`의 필드 이름(`program`, `arguments`, `path`)은 **읽기 전용 스냅샷으로 4개 작업 모두에서 확인했습니다**(2026-12-08).
 - 결과 파일에는 실제 사용자 이름과 경로가 들어 있으므로 PR에는 "diff 없음"만 적고 파일은 올리지 않습니다.
 
 ## PR 체크리스트 템플릿
