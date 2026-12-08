@@ -56,6 +56,30 @@ describe('fsGuard (S20)', () => {
     expect(g.roots[0]).toBe(realpathNearest(raw))
   })
 
+  it('removeTree (M4 백업 정리): 루트 안 폴더만, 루트 자체·링크·파일·루트 밖은 거부', () => {
+    const root = tempRoot('autoplay-jazz-fsguard-rm-')
+    const allowed = join(root, 'userData')
+    const outside = join(root, 'outside')
+    mkdirSync(join(allowed, 'backups', 'old', 'inner'), { recursive: true })
+    mkdirSync(outside)
+    const g = new FsGuard([allowed])
+    g.writeFile(join(allowed, 'backups', 'file.txt'), 'x')
+    symlinkSync(outside, join(allowed, 'backups', 'link'))
+    // 안쪽 링크는 따라가지 않고 링크만 지워짐
+    symlinkSync(outside, join(allowed, 'backups', 'old', 'inner', 'to-outside'))
+    g.writeFile(join(allowed, 'backups', 'old', 'keep.txt'), 'y')
+    new FsGuard([outside]).writeFile(join(outside, 'precious.txt'), 'z')
+
+    expect(() => g.removeTree(allowed)).toThrow(/루트 자체/)
+    expect(() => g.removeTree(join(allowed, 'backups', 'link'))).toThrow(/S20/)
+    expect(() => g.removeTree(join(allowed, 'backups', 'file.txt'))).toThrow(/폴더만/)
+    expect(() => g.removeTree(outside)).toThrow(/S20/)
+    g.removeTree(join(allowed, 'backups', 'old'))
+    expect(existsSync(join(allowed, 'backups', 'old'))).toBe(false)
+    expect(readFileSync(join(outside, 'precious.txt'), 'utf8')).toBe('z')
+    expect(existsSync(join(allowed, 'backups', 'link'))).toBe(true)
+  })
+
   it('루트가 / 거나 상대경로·..면 만들 때 거부', () => {
     expect(() => new FsGuard(['/'])).toThrow()
     expect(() => new FsGuard(['rel'])).toThrow()

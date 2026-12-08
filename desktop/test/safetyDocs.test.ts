@@ -3,11 +3,11 @@
  * 규칙 문서의 "테스트 이름 후보"가 검증 계약이므로(체크 표시만으로 완료라고 하지 않기 위해), 문서나 테스트
  * 한쪽 이름만 바뀌면 실패합니다. 그래서 desktop.yml 트리거 paths에 `docs/desktop/**`가 있습니다.
  *
- * 표를 통째로 파싱하지 않고 M2b·M3가 구현한 (규칙, 파일, 이름) 목록을 여기 둡니다. 빠진 것:
+ * 표를 통째로 파싱하지 않고 M2b·M3·M4가 구현한 (규칙, 파일, 이름) 목록을 여기 둡니다. 빠진 것:
  * - S1 `globalSetup › realSystemUntouched`: 비교 함수만 만들고 실제 경로 배선은 하지 않음(남경 님 결정 사항)
  * - S11 `test_sidecar.py › …`, S19 `test_sidecar.py › test_readonly_rejects_post`: M2a(unittest)
- * - S15 `› adds confirm_copy only after native confirm`, E2E `smoke: 409 cancel changes nothing`: M4
- * - S19 `tray.test.ts › play/stop disabled in live-readonly`: M5
+ * - S19 `tray.test.ts › play/stop disabled in live-readonly`, S24: M5
+ * - S23 E2E `no CSP violations`: 실제 Electron E2E(M6)
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -39,12 +39,36 @@ const M3: Array<[rule: string, file: string, name: string]> = [
   ['S22', 'bundle.test.ts', 'renderer has no token plumbing'],
 ]
 
-describe('safety-rules.md의 M2b·M3 테스트 이름', () => {
-  it.each([...M2B, ...M3])('%s: %s › %s', (rule, file, name) => {
+const M4: Array<[rule: string, file: string, name: string]> = [
+  ['S15', 'apiProxy.test.ts', 'adds confirm_copy only after native confirm'],
+  ['S18', 'backup.test.ts', 'creates snapshot before apply'],
+  ['S18', 'backup.test.ts', 'keeps 20'],
+  ['S18', 'backup.test.ts', 'sandbox backups stay under dev-home'],
+]
+
+/**
+ * 표에서 `E2E \`이름\``으로 적힌 것(파일 접두사 없음). Playwright가 없어 M4에서는 Vitest 통합 테스트
+ * (`applySmoke.test.ts`, 실제 sandbox 사이드카 + main 적용 흐름)가 같은 이름으로 대신합니다. 실제 Electron E2E는 M6.
+ */
+const M4_E2E: Array<[rule: string, file: string, name: string]> = [
+  ['S15', 'applySmoke.test.ts', 'smoke: 409 cancel changes nothing'],
+  ['S17', 'applySmoke.test.ts', 'delete warning cancel'],
+]
+
+describe('safety-rules.md의 M2b·M3·M4 테스트 이름', () => {
+  it.each([...M2B, ...M3, ...M4])('%s: %s › %s', (rule, file, name) => {
     const row = rows.find((r) => r.startsWith(`| **${rule}** |`))
     expect(row, `${rule} 행`).toBeDefined()
     expect(row).toContain(`› ${name}\``)
     expect(row).toContain(`${file} ›`)
+    const src = readFileSync(resolve(__dirname, file), 'utf8')
+    expect(src, `${file}에 it('${name}')`).toContain(`'${name}'`)
+  })
+
+  it.each(M4_E2E)('%s: E2E %s › %s', (rule, file, name) => {
+    const row = rows.find((r) => r.startsWith(`| **${rule}** |`))
+    expect(row, `${rule} 행`).toBeDefined()
+    expect(row).toContain(`E2E \`${name}\``)
     const src = readFileSync(resolve(__dirname, file), 'utf8')
     expect(src, `${file}에 it('${name}')`).toContain(`'${name}'`)
   })

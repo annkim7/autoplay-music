@@ -119,7 +119,7 @@ describe('AppStateStore', () => {
     expect(store.view.interruptedApply).toStrictEqual({ checking: false, checkFailed: true })
   })
 
-  it('화면용 상태에 포트·pid·토큰이 없음, M3는 writesEnabled: false', () => {
+  it('화면용 상태에 포트·pid·토큰이 없음, 준비되지 않으면 쓰기 버튼 꺼짐', () => {
     const sp = fakeSpawner()
     const mgr = new SidecarManager({ launch: launch(), script: '/fake/sidecar.py', spawn: sp.spawn, realpath: (p) => p, log: () => {} })
     const seen: string[] = []
@@ -134,7 +134,7 @@ describe('AppStateStore', () => {
     expect(all).not.toContain(FAKE_TOKEN)
     expect(all).not.toContain('54321') // 가짜 핸드셰이크 포트
     expect(all).not.toMatch(/"pid"|"port"/)
-    expect(store.view.writesEnabled).toBe(false)
+    expect(store.view.writes).toMatchObject({ save: false, apply: false })
   })
 
   it('사이드카를 띄우지 않을 때 이유를 보여 줌', () => {

@@ -94,7 +94,78 @@ describe('apiProxy (단위)', () => {
     expect(sanitizePayload({ a: 1, confirm_copy: 1 })).toStrictEqual({ a: 1 })
   })
 
-  it('409는 확인 대화상자 없이 "확인 필요" 결과로만 돌려줌 (재전송 없음, M4 몫)', async () => {
+  it('adds confirm_copy only after native confirm', async () => {
+    const location = { base: '/copy/scripts', live: ['/real/scripts'], is_live: false }
+    const reply409 = json(409, { ok: false, needs_confirm: true, location, errors: ['복사본'] })
+    const seen: Array<Record<string, unknown>> = []
+    const run = async (answer: boolean | 'throw', second: HttpResponse = json(200, { ok: true, messages: ['적용'] })) => {
+      seen.length = 0
+      let n = 0
+      const { t, calls } = fakeTransport((r) => {
+        seen.push(JSON.parse(r.body ?? '{}') as Record<string, unknown>)
+        return ++n === 1 ? reply409 : second
+      })
+      const mgr = fakeMgr()
+      const asked: unknown[] = []
+      const confirmCopy = async (loc: unknown) => {
+        asked.push(loc)
+        if (answer === 'throw') throw new Error('dialog failed')
+        return answer
+      }
+      // renderer가 위조한 confirm_copy(다른 값)를 넣어도 첫 전송에는 없고, 재전송에는 main(서버 409) 값만
+      const forged = { ...EXAMPLE_DATA, confirm_copy: { base: '/forged', live: ['/forged'] } }
+      const r = await proxy('sandbox', t, mgr).post('apply', forged, { confirmCopy })
+      return { r, calls, mgr, asked }
+    }
+
+    // ① 취소 → 재전송 없음
+    const c = await run(false)
+    expect(c.r.ok === false && c.r.error.kind).toBe('cancelled')
+    expect(c.calls).toHaveLength(1)
+    expect(seen[0]).not.toHaveProperty('confirm_copy')
+    expect(c.asked).toStrictEqual([location]) // 대화상자에는 서버가 준 base·live
+    expect([c.mgr.begun, c.mgr.ended]).toStrictEqual([1, 1])
+
+    // ② 대화상자 오류도 취소로 봄(fail-closed)
+    const e = await run('throw')
+    expect(e.r.ok === false && e.r.error.kind).toBe('cancelled')
+    expect(e.calls).toHaveLength(1)
+
+    // ③ 확인 → 한 번만 재전송, confirm_copy는 409 응답의 location 값 그대로
+    const y = await run(true)
+    expect(y.r.ok && y.r.value.ok).toBe(true)
+    expect(y.calls).toHaveLength(2)
+    expect(seen[0]).not.toHaveProperty('confirm_copy')
+    expect(seen[1]?.['confirm_copy']).toStrictEqual({ base: location.base, live: location.live })
+    expect(seen[1]?.['alarms']).toStrictEqual(EXAMPLE_DATA.alarms)
+    expect([y.mgr.begun, y.mgr.ended]).toStrictEqual([2, 2])
+
+    // ④ 재전송도 409(그사이 위치가 바뀜) → 다시 묻지 않고 needs-confirm으로 끝
+    const again = await run(true, reply409)
+    expect(again.r.ok === false && again.r.error.kind).toBe('needs-confirm')
+    expect(again.calls).toHaveLength(2)
+    expect(again.asked).toHaveLength(1)
+
+    // ⑤ save는 409와 상관없음(확인 함수를 줘도 apply에만)
+    const { t: t2, calls: c2 } = fakeTransport(() => reply409)
+    const s = await proxy('sandbox', t2).post('save', EXAMPLE_DATA, { confirmCopy: async () => true })
+    expect(s.ok === false && s.error.kind).toBe('needs-confirm')
+    expect(c2).toHaveLength(1)
+  })
+
+  it('onPost 관찰자: 전송마다 시작·끝이 짝 맞게 불림 (진행 표시)', async () => {
+    const log: string[] = []
+    const { t } = fakeTransport(() => json(200, { ok: true }))
+    const p = new ApiProxy({ mode: 'sandbox', mgr: fakeMgr(), transport: t, onPost: (op) => (log.push(`begin ${op}`), () => log.push(`end ${op}`)) })
+    await p.post('save', {})
+    await new ApiProxy({ mode: 'sandbox', mgr: fakeMgr(), transport: async () => Promise.reject(new TransportError('network')), onPost: (op) => (log.push(`begin ${op}`), () => log.push(`end ${op}`)) }).post('apply', {})
+    expect(log).toStrictEqual(['begin save', 'end save', 'begin apply', 'end apply'])
+    // live-readonly는 사이드카로 나가지 않으므로 관찰자도 불리지 않음
+    await new ApiProxy({ mode: 'live-readonly', mgr: fakeMgr(), transport: t, onPost: () => (log.push('x'), undefined) }).post('save', {})
+    expect(log).toHaveLength(4)
+  })
+
+  it('409는 확인 함수 없이 부르면 "확인 필요" 결과로만 돌려줌 (재전송 없음)', async () => {
     const location = { base: '/copy/scripts', live: ['/real/scripts'], is_live: false }
     const { t, calls } = fakeTransport(() => json(409, { ok: false, needs_confirm: true, location, errors: ['복사본'] }))
     const mgr = fakeMgr()

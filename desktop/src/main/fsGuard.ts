@@ -17,7 +17,7 @@
  *
  * src/main의 다른 파일은 fs 쓰기 API를 import하지 않습니다(`test/fsGuard.test.ts`가 소스를 검사).
  */
-import { lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { posix } from 'node:path'
 
 /** 존재하는 가장 가까운 조상까지 realpath로 풀고 나머지는 문자열로 붙입니다(Python `resolve(strict=False)`와 비슷). */
@@ -115,5 +115,17 @@ export class FsGuard {
   mkdir(p: string): void {
     const r = this.check(p)
     mkdirSync(r, { recursive: true })
+  }
+
+  /**
+   * 폴더를 통째로 지웁니다(M4 백업 보관 개수 정리). 허용 루트 **자체**는 지우지 않고(엄격히 그 아래만), 대상이
+   * 링크이거나 폴더가 아니면 거부합니다. `rmSync`는 안쪽 링크를 따라가지 않고 링크 자체만 지웁니다.
+   */
+  removeTree(p: string): void {
+    const r = this.check(p)
+    if (this.#roots.includes(r)) throw new Error('fsGuard: 허용 루트 자체는 지우지 않습니다 (S20)')
+    const st = lstatSync(r)
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new Error('fsGuard: 링크가 아닌 폴더만 지웁니다 (S20)')
+    rmSync(r, { recursive: true, force: false })
   }
 }

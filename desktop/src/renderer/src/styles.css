@@ -81,3 +81,86 @@ pre {
 .error-text {
   color: #e5484d;
 }
+/* M4 편집 폼 */
+fieldset.editor-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.draft-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+.tag {
+  font-size: 0.8rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #8886;
+}
+.tag.ok {
+  border-color: #30a46c88;
+  background: #30a46c14;
+}
+.tag.warn {
+  border-color: #e0a10088;
+  background: #e0a10014;
+}
+.reason {
+  color: #e0a100;
+}
+.lead {
+  display: inline-block;
+  margin-bottom: 8px;
+  font-size: 0.875rem;
+}
+table.editor input[type='text'] {
+  width: 100%;
+  box-sizing: border-box;
+}
+table.editor input.query {
+  min-width: 160px;
+}
+td.days label {
+  display: inline-block;
+  margin-right: 4px;
+  white-space: nowrap;
+}
+td.row-actions {
+  white-space: nowrap;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+.actions .spacer {
+  flex: 1;
+}
+button.primary {
+  font-weight: 600;
+}
+.outcome {
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-top: 10px;
+  border: 1px solid #8886;
+}
+.outcome .line {
+  font-size: 0.875rem;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.outcome.ok {
+  border-color: #30a46c88;
+}
+.outcome.warn {
+  border-color: #e0a10088;
+}
+.outcome.error {
+  border-color: #e5484d88;
+}

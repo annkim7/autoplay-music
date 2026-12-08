@@ -1,6 +1,6 @@
 # Autoplay Jazz 데스크톱 앱 (`desktop/`)
 
-Electron + React(TypeScript) 앱입니다. 기존 `jazz_settings.py`를 고치지 않고 사이드카로 감싸는 구조이며, 설계는 [ADR 목록](../docs/adr/README.md)과 [안전 규칙](../docs/desktop/safety-rules.md)에 있습니다. 지금은 **M3(프록시·IPC·읽기 화면)** 단계입니다. 창에서 설정·상태를 **읽기만** 할 수 있고, 편집·저장·적용은 M4입니다.
+Electron + React(TypeScript) 앱입니다. 기존 `jazz_settings.py`를 고치지 않고 사이드카로 감싸는 구조이며, 설계는 [ADR 목록](../docs/adr/README.md)과 [안전 규칙](../docs/desktop/safety-rules.md)에 있습니다. 지금은 **M4(편집·적용)** 단계입니다. 창에서 알람을 편집하고 저장(초안)·저장하고 적용·재생 테스트·정지를 할 수 있습니다. 적용 확인(복사본 409·사라지는 예약)과 자동 백업은 main이 맡습니다(아래 "편집·적용 (M4)").
 
 ## 실행
 
@@ -27,7 +27,7 @@ npm run dev      # 개발 창 (Electron 바이너리는 첫 실행 때 내려받
 - BrowserWindow: `contextIsolation`·`sandbox` 켬, `nodeIntegration` 끔, `webSecurity` 켬 (`src/main/window.ts`, `test/window.test.ts`)
 - 페이지 이동·새 창·`<webview>`·권한 요청은 모두 거부
 - CSP(`src/shared/csp.ts`, ADR-0001 6절 원문): 빌드된 `index.html`에 meta 태그로 들어갑니다(주 경로). 개발 서버가 아닐 때는 응답 헤더로도 붙이지만, `file://`에서 이 훅이 불리는지는 아직 확인 전입니다(M4 E2E/M7). **개발 서버(`npm run dev`)에는 M3부터 개발 서버 전용 완화 CSP**가 응답 헤더로 붙습니다(아래 "M3"). CSP 확인은 `npm run build && npm run preview`로 하고, DevTools 콘솔에 CSP 경고가 0건인지 봅니다
-- IPC는 발신 프레임이 앱 페이지일 때만 응답합니다. preload는 읽기 함수만 노출합니다(아래 "M3")
+- IPC는 발신 프레임이 앱 페이지일 때만 응답합니다. preload는 읽기 함수(M3)와 쓰기 함수 4개·초안 상태 함수(M4)만 노출합니다
 - Electron Fuses 값은 `src/shared/fuses.ts`에 고정돼 있고, 바이너리에 적용하는 것은 패키징(M7)에서 합니다
 - 자식 프로세스는 `src/main/proc.ts`의 `spawnChild()`로만 실행합니다(S7). 자세한 내용은 아래 "S7 lint의 범위"와 "사이드카 관리자 (M2b)"
 - 개발 실행의 `userData`는 `desktop/.dev-home/userData`로 분리됩니다(gitignore)
@@ -186,10 +186,10 @@ env 키(ADR-0002 3절): sandbox는 `HOME`·`PATH`·`LOGNAME`·`USER`·`LANG` 5�
 
 - 호출자(M3 apiProxy)가 `const end = mgr.beginRequest()` → POST가 끝나면 `end()`(여러 번 불러도 한 번만 셈).
 - 진행 중 `requestRestart()`(헬스체크 실패 등)는 **바쁨**으로 보고 `false`를 돌려주며 아무것도 하지 않습니다. 진행 중이 아니면 자식을 정리하고 실패 1회로 세어 백오프로 다시 띄웁니다.
-- 진행 중 `stop()`은 끝날 때까지 미룹니다(`stopping`). `stop({ force: true })`는 앱 종료 확인을 받은 뒤에만(M4). 지금 `before-quit`은 force 없이 기다립니다.
+- 진행 중 `stop()`은 끝날 때까지 미룹니다(`stopping`). `stop({ force: true })`는 앱 종료 확인에서 사람이 "강제 종료"를 고른 뒤에만 씁니다(M4, `quitGuard.ts`).
 - 진행 중에 자식이 **실제로** 죽으면 막을 수 없으므로 `diedDuringRequest: true`로 표시하고 재시작합니다. 단, 정지를 미뤄 둔 상태였으면 재시작하지 않고 `stopped`로 끝냅니다.
 - `end()`는 자기가 시작된 자식에만 적용됩니다. 죽은 자식 시절의 `end()`가 늦게 불려도 새 자식의 진행 중 표시를 줄이지 않습니다.
-- **종료 불가 구간 (M4까지 알려진 한계):** `before-quit`은 force 없이 `stop()`을 기다립니다. 그래서 `/api/apply`가 관리자 암호 창(`run_admin`, 시간 제한 없음)에서 멈춰 있는 동안에는 앱이 **종료되지 않습니다**. 암호 창에서 입력하거나 취소하면 POST가 끝나고 그 뒤 정리·종료됩니다. S12상 의도한 동작이며, M4에서 "적용 중입니다 — 그래도 종료할까요?" 네이티브 확인 뒤 `stop({ force: true })`로 빠져나가는 경로를 넣습니다. force로 끊으면 사이드카가 띄운 손자 프로세스(`osascript` 등)는 정리 대상이 아니라 남을 수 있습니다(앱이 띄운 자식만 정리하는 원칙).
+- **종료 불가 구간 (M4에서 닫음):** M3까지는 `/api/apply`가 관리자 암호 창에서 멈춰 있는 동안 앱이 종료되지 않았습니다. M4부터는 "적용 중입니다 — 그래도 종료할까요?"(기다리기 기본 / 강제 종료)를 묻고, 강제 종료를 고르면 `stop({ force: true })`로 빠져나갑니다. force로 끊으면 사이드카가 띄운 손자 프로세스(`osascript` 등)는 정리 대상이 아니라 남을 수 있습니다(앱이 띄운 자식만 정리하는 원칙).
 
 ### 정리 순서
 
@@ -254,16 +254,13 @@ env 키(ADR-0002 3절): sandbox는 `HOME`·`PATH`·`LOGNAME`·`USER`·`LANG` 5�
 | `src/preload/*` | `window.jazz`: `getVersion`·`getConfig`·`getStatus`·`getAppState`·`onAppState(cb)`(이벤트 객체는 넘기지 않고 해제 함수 반환) |
 | `src/renderer/src/*` | 읽기 화면: 알람 표, pmset·launchd·로그, 배너(sandbox/읽기 전용, 사이드카 상태·`safety-failed` 원인, 섞인 상태(사이드카가 ready면 기준 폴더와 "보기만 가능·적용 차단", 실패·정지면 "띄우려 했으나 멈춤", 띄우는 중·재시도 중이면 "띄우는 중", 띄우지 않았으면 그 사실을 구분), 적용 중 사망, 복사본(`is_live` 거짓, 섞인 상태에서는 섞인 상태 배너로 대신함), 설정 파일 경고, dirty, pmset 미적용, 등록되지 않은 예약). 편집 없음 |
 
-### 쓰기 IPC를 아직 노출하지 않는 이유
+### 쓰기 IPC (M3에서는 막아 두었음)
 
-ADR-0001 6절의 `save`·`apply`·`testPlay`·`testStop`은 **M4**에서 추가합니다. 적용은 409 → main 네이티브 확인(S15)·삭제 경고(S17)·자동 백업(S18)과 함께 들어와야 하고, 그 전에 IPC나 타입만 열어 두면 확인 없는 쓰기 경로가 생깁니다. 규칙(S15·S16·S19①)은 `ApiProxy.post`와 단위 테스트로 먼저 고정했습니다.
+M3에서는 쓰기 IPC를 노출하지 않았습니다. 적용은 409 → main 네이티브 확인(S15)·삭제 경고(S17)·자동 백업(S18)과 함께 들어와야 하고, IPC만 먼저 열면 확인 없는 쓰기 경로가 생기기 때문입니다. M4에서 이 셋과 함께 열었습니다(아래 "편집·적용 (M4)").
 
-### 알려진 한계: 멈춘 POST와 암호 창 대기 (M4 후속)
+### 멈춘 POST와 암호 창 대기 (M4에서 구분 표시)
 
-POST는 시간 제한이 없으므로(ADR-0001 5절·S12), 사이드카가 응답도 오류도 없이 멈추면 `beginRequest()`의 "바쁨"이 풀리지 않고 헬스체크 재시작도 막힙니다. 지금은 이것을 관리자 암호 창 대기와 **구분하지 못합니다**. 일부러 끊지 않는 이유는, 클라이언트가 끊어도 사이드카의 작업은 LOCK 안에서 계속돼 상태만 어긋나기 때문입니다. M3에는 쓰기 IPC가 없어 앱에서 이 상황이 생기지 않습니다. M4에서 "적용 중" 표시와 종료 확인(`stop({ force: true })`)을 넣을 때 다음으로 구분할 여지를 둡니다.
-- 진행 시간 표시(경과 초)
-- 대기 중에도 GET `/api/ping`이 응답하는지(GET은 LOCK 밖)를 상태에 함께 노출: ping이 살아 있으면 "응답 대기(암호 창 등)", 죽었으면 "멈춤"
-- 사람이 확인한 뒤에만 강제 종료
+POST는 시간 제한이 없습니다(ADR-0001 5절·S12). M4는 이 상황을 **표시만** 하고 자동으로 끊지 않습니다. 클라이언트가 끊어도 사이드카의 작업은 LOCK 안에서 계속돼 상태만 어긋나기 때문입니다. 구분 방법은 아래 "편집·적용 (M4)"의 "진행 중 표시"에 있습니다. 사람이 확인한 뒤에만 강제 종료합니다.
 
 ### 개발 서버 CSP
 
@@ -284,7 +281,93 @@ POST는 시간 제한이 없으므로(ADR-0001 5절·S12), 사이드카가 응�
 
 - 테스트는 실제 `~/Library/LaunchAgents`·`~/scripts`를 읽거나 stat하지 않습니다. live 판정은 문자열 픽스처와 임시 폴더만, 사이드카 계약은 sandbox(임시 HOME + fakebin + 임시 `JAZZ_FAKE_LOG`)만 씁니다.
 
+## 편집·적용 (M4)
+
+### 쓰기 흐름
+
+```
+renderer (편집 폼, window.jazz만)
+  │  save(d) / apply(d) / testPlay(a) / testStop()        ← confirm_copy를 만들지 않음
+  ▼
+main ipcHandlers: 발신 프레임 URL 확인 · 인자 개수 확인
+  ▼
+main WriteFlow (writeFlow.ts)
+  1. live-readonly(섞인 상태 포함) → 거부  /  적용 차단(S16) → apply 거부      ← 대화상자·백업보다 먼저
+  2. payload 검증(schema.ts parseSettingsInput, 아는 키만 새 객체로)
+  3. GET /api/config + /api/status (실패하면 중단)
+  4. S17 사라지는 예약? ─ 있으면 네이티브 확인 ─ 취소 → 끝 (백업·POST 없음)
+  5. S18 자동 백업 <userData>/backups/<시각>/ (FsGuard) ─ 실패 → 끝 (POST 없음)
+  6. ApiProxy.post('apply')  ─ 200 → 완료(백업 경로 함께)
+                              └ 409 needs_confirm → 네이티브 확인(base·live 경로)
+                                   ├ 취소 → 끝 (재전송 없음)
+                                   └ 확인 → 409의 location으로 confirm_copy를 붙여 한 번만 재전송
+  ▼
+사이드카(jazz_settings.py) — 검증·롤백·409 가드·LOCK은 그대로
+```
+
+### 구조
+
+| 파일 | 하는 일 |
+|---|---|
+| `src/main/writeFlow.ts` | 위 1~6단계. 쓰기 작업은 한 번에 하나(`busy`). 확인 함수·백업은 주입 |
+| `src/main/apiProxy.ts` | `post(op, payload, { confirmCopy })`: 409를 받으면 확인 뒤에만 서버가 준 `location`의 base·live로 `confirm_copy`를 붙여 **한 번** 재전송. 다시 409면 묻지 않고 `needs-confirm`. 대화상자 오류는 취소로 봄. `onPost` 관찰자로 진행 표시 |
+| `src/main/vanishing.ts` | S17 순수 함수. **등록된 예약**(`/api/status`의 `agent` 라벨)과 새 설정이 등록할 라벨(`desired_agents`와 같은 규칙: 켜진 알람의 `.start`, 종료 시간이 있으면 `.stop`)을 비교. 삭제·끔·종료 시간 지움·예전 이름 예약을 구분. 초안(`/api/config`)과 비교하지 않는 이유: 지운 뒤 "저장(초안)"하고 적용하면 차이가 안 보임 |
+| `src/main/backup.ts` | S18. `backupRoot()`(패키징 전에는 userData가 dev-home 아래가 아니면 예외), `BackupStore.create()`: `alarms.json`(복구용)·`config.json`·`status.json`(로그 제외)·`request.json`·`meta.json`·`README.txt`(복구 안내). **API로 받은 값만** 쓰고 실제 설치 폴더 파일을 읽어 복사하지 않음. 20개 보관(이름 규칙에 맞는 폴더만, 링크는 따라가지 않음). 쓰다 실패하면 만들던 폴더를 지우고 예외 |
+| `src/main/fsGuard.ts` | `removeTree()` 추가: 허용 루트 **아래** 폴더만(루트 자체·링크·파일 거부) |
+| `src/main/dialogs.ts` | 네이티브 대화상자 4개(복사본·사라지는 예약·적용 중 종료·미저장). 모두 기본(Enter)·취소(Esc) 버튼이 안전한 쪽. `showMessageBox` 주입 |
+| `src/main/quitGuard.ts` | `QuitController`(종료)·`DraftGuard`(창 닫기). 아래 "종료" |
+| `src/main/appState.ts` | `writes`(쓰기 버튼과 꺼진 이유), `pendingPost`(진행 중 POST·시작 시각·시작 뒤 마지막 ping), `lastBackup` |
+| `src/main/health.ts` | `onResult` 콜백(ping 결과를 앱 상태로) |
+| `src/shared/schema.ts` | 쓰기 payload 검증 `parseSettingsInput`·`parseAlarmInput`(모양·타입만. 시간·요일·볼륨 등 의미 검증은 서버 `validate()` 한 벌), 오류 종류 `cancelled`·`backup-failed`·`busy` |
+| `src/renderer/src/draft.ts`·`App.tsx` | 편집 폼(추가·삭제·요일·깨우기 등), 저장(초안)·저장하고 적용·행별 재생 테스트·재생 정지·변경 되돌리기. "초안: …"과 "적용됨/적용 안 됨: …"을 따로 표시. 쓰기 버튼은 `writes`에 따라 끄고 이유 표시 |
+
+### 안전장치
+
+| 규칙 | 구현 | 테스트 |
+|---|---|---|
+| S15 | renderer 값은 검증 단계와 프록시에서 두 번 지움. 409 → 네이티브 확인 → 서버 `location`으로 한 번 재전송 | `apiProxy.test.ts › adds confirm_copy only after native confirm`, `applySmoke.test.ts › smoke: 409 cancel changes nothing` |
+| S17 | 등록된 예약 대비 사라지는 예약이 있으면 네이티브 확인. 취소 → 백업·POST 없음 | `vanishing.test.ts`, `applySmoke.test.ts › delete warning cancel` |
+| S18 | 적용 직전 백업, 실패하면 적용 안 함. 20개. 패키징 전 dev-home 아래 | `backup.test.ts › creates snapshot before apply` / `› keeps 20` / `› sandbox backups stay under dev-home` |
+| S16·S19① | 섞인 상태 = 사이드카 `--readonly` + 프록시 `live-readonly`. 쓰기 흐름도 대화상자·백업 전에 거부, 폼 버튼은 꺼지고 이유 표시 | `writeFlow.test.ts`, `draft.test.ts`(쓰기 버튼), 기존 `live-readonly rejects all POST`·`mixed dirs block apply` |
+| S12 | 아래 "종료" | `quitGuard.test.ts` |
+
+### 종료와 창 닫기
+
+- `before-quit`: ① 미저장 초안이 있으면 "버리고 닫을까요?"(취소하면 종료 취소, **사이드카는 멈추지 않음**) → ② **적용 세션** 중이면 "적용 중입니다 — 그래도 종료할까요?" — **기다리기(기본)**: 세션이 끝나길 기다린 뒤 `stop()`(POST가 남아 있으면 관리자가 끝날 때까지 미룸), 기다리는 동안 다시 종료하면 또 묻습니다 / **강제 종료**: `stop({ force: true })` → ③ 종료.
+- **적용 세션 = `WriteFlow.running`**(Cursor M4 리뷰 1 반영): POST가 실제로 나가 있는 구간(`SidecarManager.busy`)만이 아니라 사라지는 예약 확인 대기·적용 전 백업·409 확인 대기까지 포함합니다. 종료 확인은 `mgr.busy || flow.running`으로 판단하고, 헬스체크도 이 동안 ping이 실패해도 재시작하지 않습니다(`isBusy`). 섞인 상태 규칙은 그대로입니다(읽기 전용이면 세션이 대화상자·백업 전에 거부되므로 세션이 열리지 않음).
+- live-readonly(섞인 상태 포함)에서는 폼 입력 전체를 `<fieldset disabled>`로 읽기 전용으로 두고 미저장 상태도 보고하지 않습니다(저장할 수 없는 변경에 닫기 확인이 뜨지 않게, 리뷰 3). M3는 사이드카를 먼저 멈춘 뒤 다시 `app.quit()`했기 때문에, 그 뒤 종료가 취소되면 앱이 죽은 사이드카로 남을 수 있었습니다. 그래서 확인을 모두 앞으로 옮겼습니다.
+- **닫기 전 미저장 확인은 renderer `beforeunload` 대신 IPC + main 네이티브 확인**으로 했습니다. Electron은 `beforeunload`에서 값을 돌려주면 대화상자 없이 닫기를 조용히 취소하므로, 결국 main(`will-prevent-unload`)에서 다시 처리해야 합니다. 또 renderer는 CSP·sandbox 아래에서 상태만 알리고, 확인은 S15·S17과 같은 방식(main 네이티브, 안전한 기본 버튼)으로 통일하는 편이 일관됩니다. renderer는 `setDraftDirty(boolean)`만 보내고, main의 `DraftGuard`가 창 `close`와 종료에서 묻습니다(macOS는 창을 닫아도 앱이 끝나지 않으므로 둘 다).
+
+### 진행 중 표시 (멈춤 vs 암호 창 대기)
+
+- 프록시가 POST를 보낼 때마다 `pendingPost`(작업·시작 시각)를 앱 상태에 올리고, 끝나면 내립니다.
+- POST 중에도 사이드카 상태는 `ready`(바쁨)라 15초 헬스체크 ping(GET, LOCK 밖)이 계속됩니다. **시작 뒤의** ping 결과를 `lastPing`으로 붙입니다.
+- 화면(3초 넘으면): ping 성공 → "응답 대기 중 (N초) — 설정 서버는 살아 있습니다. 관리자 암호 창이 떠 있으면 입력하거나 취소하세요", ping 실패 → "응답 없음 (N초) — 멈췄을 수 있습니다", 아직 결과 없음 → "진행 중 · 확인 중".
+- 헬스체크와의 관계(테스트로 고정): POST 중 ping이 실패해도 `requestRestart()`는 바쁨으로 `false`(재시작·신호 없음), 앱이 요청을 끊지 않음, POST가 끝난 뒤의 실패는 원래대로 재시작. POST 밖의 적용 세션(확인 대화상자·백업 대기) 중에도 재시작 요청 자체를 하지 않음(`pendingPost.test.ts`).
+- 진행 배너(`pendingPost`)는 POST가 나가 있는 구간만 보여 줍니다. 확인 대화상자 대기 중에는 그 대화상자가 화면에 떠 있으므로 따로 표시하지 않습니다.
+
+### 409 취소 스모크 (Vitest 통합)
+
+Playwright가 없으므로 `test/applySmoke.test.ts`가 **실제 sandbox 사이드카**(임시 dev-home + fakebin + 임시 `JAZZ_FAKE_LOG`)와 main 쪽 흐름(ApiProxy + WriteFlow + 가짜 대화상자 + 실제 BackupStore)을 돌립니다.
+- `smoke: 409 cancel changes nothing`: 복사본 base(임시 HOME의 LaunchAgents에 다른 임시 폴더 `jazz.sh`) → 409 → 취소 → `calls.log`의 launchctl 0줄, `alarms.json` 바이트 그대로, `applied.json` 없음. **백업은 첫 POST 전에 만들므로 1개 남습니다**(API 값만, 아무것도 바꾸지 않음).
+- `delete warning cancel`: 이미 등록된 예약(임시 HOME plist) 중 하나를 지우고 적용 → 경고 → 취소 → POST·백업·launchctl 모두 0.
+- 확인: 백업 폴더가 생긴 뒤 409 → 확인 → 재전송, launchctl 기록은 모두 `com.jazzdev.jazz.*`, plist는 임시 HOME 안.
+- `/api/test`·`/api/stop`은 `jazz.sh`를 정리 대상 밖으로 띄우므로 통합 테스트에서 부르지 않고 `writeFlow.test.ts`(가짜 프록시)로만 확인합니다.
+- 실제 Electron 창을 띄우는 E2E(Playwright)는 M6 몫입니다.
+
+### 알려진 한계 (M4)
+
+| 한계 | 영향 | 비고 |
+|---|---|---|
+| **409(복사본)에서 취소해도 스냅샷 1개가 남음** (현재 동작으로 고정, `applySmoke.test.ts`가 1개임을 단언) | 20개 보관에 하나 들어감 | 첫 POST 전에 백업해야 하므로. 바뀐 것은 없음. 남길지·취소 시 방금 폴더만 지울지는 남경 님 결정 대기 |
+| ping 주기가 15초 | 응답 대기/없음 구분이 최대 15초 늦음 | 표시 전용이라 헬스체크 주기를 그대로 씀 |
+| 사라지는 예약 판정은 `/api/status`의 `agent` 텍스트 형식에 기댐 | 형식이 바뀌면 경고가 빠질 수 있음 | 기존 파일 0줄 변경 원칙 때문에 서버에 새 필드를 넣지 않음. `parseAgentLabels` 테스트로 형식 고정 |
+| 저장(초안)에는 백업이 없음 | 저장 전 `alarms.json` 초안은 남지 않음 | S18은 "적용 전"만. 필요하면 결정 |
+| 브라우저 방식(8765)과 동시 적용 | LOCK이 프로세스마다 따로 | ADR-0001 "감수할 점" 그대로 |
+| 진짜 창에서의 동작(대화상자 모양, 창 닫기, Cmd+Q) | 단위·통합 테스트로만 확인 | 사람이 `npm run dev`로 확인 또는 M6 E2E |
+
 ## 다음 마일스톤
 
-- **M4:** 편집 폼, 쓰기 IPC(`save`·`apply`·`testPlay`·`testStop`), 409 → 네이티브 확인 뒤 main이 `confirm_copy`를 붙여 재전송, 예약 삭제 경고, 자동 백업(`fsGuard` 사용), 적용 중 종료 확인 → `stop({ force: true })`
+- **M5:** Tray(`spawnChild` 사용), `nextAlarm.ts`, 재생/정지, Tray의 "적용됨" 표시
+- **M6:** 실제 Electron E2E(Playwright), 실기기 확인
 - 전체 계획은 [결정 기록과 마일스톤](../docs/desktop/decisions.md)

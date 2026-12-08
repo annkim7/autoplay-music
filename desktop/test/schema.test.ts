@@ -52,7 +52,7 @@ describe('schema', () => {
 })
 
 describe('banners (읽기 화면)', () => {
-  const app = (over: Partial<AppStateView> = {}): AppStateView => ({ mode: 'sandbox', sidecar: { state: 'ready', busy: false }, writesEnabled: false, ...over })
+  const app = (over: Partial<AppStateView> = {}): AppStateView => ({ mode: 'sandbox', sidecar: { state: 'ready', busy: false }, writes: { save: true, apply: true }, ...over })
   const cfg = (over: Partial<ConfigView> = {}): ConfigView => {
     const p = parseConfig(config)
     if (!p.ok) throw new Error('x')

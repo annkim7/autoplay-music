@@ -1,6 +1,6 @@
-import { app, BrowserWindow, ipcMain, session } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, session } from 'electron'
 import { existsSync } from 'node:fs'
-import { userInfo } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { IPC } from '../shared/ipc'
@@ -8,16 +8,22 @@ import { cspFor } from '../shared/csp'
 import type { AppMode } from '../shared/schema'
 import { ApiProxy, getWith, verifyPing } from './apiProxy'
 import { AppStateStore } from './appState'
-import { realpathNearest } from './fsGuard'
+import { BackupStore, backupRoot } from './backup'
+import { createDialogs } from './dialogs'
+import { allowedWriteRoots, FsGuard, realpathNearest } from './fsGuard'
 import { HealthMonitor } from './health'
 import { registerIpc } from './ipcHandlers'
 import { planLiveLaunch } from './launchPlan'
 import { decideLiveLocation, readLaunchAgents } from './liveLocation'
 import type { LiveLocation } from './liveLocation'
+import { SANDBOX_USER } from './proc'
+import { DraftGuard, QuitController } from './quitGuard'
 import { buildSidecarLaunch, MODE_ENV, resolveMode } from './safety'
 import type { SidecarLaunch } from './safety'
 import { SidecarManager } from './sidecarManager'
+import { labelPrefix } from './vanishing'
 import { buildWindowOptions, hardenSession, hardenWebContents, isAppUrl } from './window'
+import { WriteFlow } from './writeFlow'
 
 const devServerUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
 const rendererIndex = join(__dirname, '../renderer/index.html')
@@ -40,11 +46,19 @@ app.on('web-contents-created', (_event, contents) => {
 
 let mainWindow: BrowserWindow | undefined
 
+// 네이티브 확인 대화상자(S15·S17·종료·미저장). 창이 있으면 그 창에 붙입니다.
+const dialogs = createDialogs((o) => (mainWindow ? dialog.showMessageBox(mainWindow, o) : dialog.showMessageBox(o)))
+// 폼 초안의 미저장 상태(renderer가 IPC로 알림). 창 닫기·종료 전에 main이 확인합니다.
+const draft = new DraftGuard(() => dialogs.confirmDiscard())
+
 function createWindow(): void {
   const win = new BrowserWindow(buildWindowOptions(join(__dirname, '../preload/index.js')))
   mainWindow = win
+  draft.setDirty(false) // 새 창(새 renderer)은 초안이 없음
+  win.on('close', (event) => draft.onWindowClose(event, () => win.close()))
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = undefined
+    draft.setDirty(false)
   })
   win.once('ready-to-show', () => {
     win.show()
@@ -74,6 +88,8 @@ app.on('second-instance', () => {
  */
 let sidecar: SidecarManager | undefined
 let health: HealthMonitor | undefined
+/** 쓰기 세션(종료 확인이 "적용 중"인지 볼 때 씀) */
+let writeFlow: WriteFlow | undefined
 
 function langValue(): string {
   const envLang = process.env['LANG'] ?? ''
@@ -150,7 +166,35 @@ function startApp(): void {
       },
     },
     applyBlockedReason: () => store.applyBlockedReason(),
+    onPost: (op) => store.beginPost(op),
   })
+
+  // S18: 적용 전 자동 백업. 쓰기·지우기는 FsGuard로만(S20). 패키징 전 userData는 .dev-home 아래(파일 위쪽 setPath).
+  const devHome = app.isPackaged ? undefined : join(app.getAppPath(), '.dev-home')
+  const userData = app.getPath('userData')
+  let backups: BackupStore | undefined
+  let backupError: string | undefined
+  try {
+    const guard = new FsGuard(allowedWriteRoots({ packaged: app.isPackaged, userData, tmp: tmpdir(), ...(devHome ? { devHome } : {}) }))
+    backups = new BackupStore({ root: backupRoot({ packaged: app.isPackaged, userData, ...(devHome ? { devHome } : {}) }), guard })
+  } catch (e) {
+    backupError = e instanceof Error ? e.message : String(e)
+  }
+  const flow = new WriteFlow({
+    proxy,
+    mode,
+    // live 계열은 실제 계정 이름(사이드카 env의 LOGNAME), sandbox는 jazzdev (jazz_settings.py:28의 PREFIX와 같게)
+    labelPrefix: labelPrefix(mode === 'sandbox' ? SANDBOX_USER : userInfo().username),
+    applyBlockedReason: () => store.applyBlockedReason(),
+    confirmVanishing: (items) => dialogs.confirmVanishing(items),
+    confirmCopy: (loc) => dialogs.confirmCopy(loc),
+    backup: (s) => {
+      if (!backups) throw new Error(backupError ?? '백업 위치를 준비하지 못했습니다')
+      return backups.create(s)
+    },
+    onBackup: (dir) => store.setLastBackup(dir),
+  })
+  writeFlow = flow
 
   store.onChange((s) => mainWindow?.webContents.send(IPC.appStateChanged, s))
   registerIpc(ipcMain, {
@@ -159,6 +203,11 @@ function startApp(): void {
     getConfig: () => proxy.get('config'),
     getStatus: () => proxy.get('status'),
     getAppState: () => store.view,
+    save: (p) => flow.save(p),
+    apply: (p) => flow.apply(p),
+    testPlay: (a) => flow.testPlay(a),
+    testStop: () => flow.testStop(),
+    setDraftDirty: (d) => draft.setDirty(d),
   })
 
   if (!plan.launch) {
@@ -184,21 +233,26 @@ function startApp(): void {
       const c = mgr.connection
       return c ? (await getWith(c, 'ping')).ok : false
     },
+    // POST 진행 중의 ping 결과로 "응답 대기(살아 있음)"/"응답 없음"을 구분해 보여 줌(자동으로 끊지 않음)
+    onResult: (alive) => store.notePing(alive),
+    // 확인 대화상자·백업·409 확인 대기처럼 POST 밖 구간에서도 적용 세션 중이면 재시작하지 않음(M4 리뷰 1)
+    isBusy: () => flow.running,
   })
   sidecar.start()
   health.start()
 }
 
-// 앱 종료: 앱이 띄운 사이드카만 정리(stdin 닫기 → SIGTERM → 3초 → SIGKILL).
-// POST 진행 중이면 끝날 때까지 기다립니다(S12). 진행 중 확인 대화상자와 force는 M4 몫.
-let quitting = false
-app.on('before-quit', (event) => {
-  health?.stop()
-  if (!sidecar || quitting) return
-  quitting = true
-  event.preventDefault()
-  void sidecar.stop().finally(() => app.quit())
+// 앱 종료 (quitGuard.ts): 미저장 초안 확인 → POST 진행 중이면 "적용 중입니다 — 그래도 종료할까요?"
+// (기다리기 = 끝난 뒤 정리, 강제 종료 = 사람이 고른 뒤에만 stop({ force: true })) → 앱이 띄운 사이드카만 정리(S12).
+const quitter = new QuitController({
+  mgr: () => sidecar,
+  session: () => writeFlow,
+  draft,
+  confirmQuitWhileBusy: () => dialogs.confirmQuitWhileBusy(),
+  beforeStop: () => health?.stop(),
+  quit: () => app.quit(),
 })
+app.on('before-quit', (event) => quitter.onBeforeQuit(event))
 
 if (gotLock) {
   void app.whenReady().then(() => {
