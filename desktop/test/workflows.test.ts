@@ -52,6 +52,8 @@ describe('desktop.yml 트리거 paths', () => {
         '.github/workflows/**',
         // test/csp.test.ts가 읽는 문서
         'docs/adr/**',
+        // test/safetyDocs.test.ts가 읽는 문서 (M2b)
+        'docs/desktop/**',
         // legacy-unchanged(S2) 대상
         'jazz.sh',
         'jazz_settings.py',
