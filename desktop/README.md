@@ -73,8 +73,8 @@ env -i HOME="$PWD/desktop/.dev-home" PATH="$PWD/desktop/dev/fakebin:/usr/bin:/bi
 | 항목 | 내용 |
 |---|---|
 | 인자 | `--sandbox --fakebin <dir> --base <dir>` 또는 `--live --base <dir>`, 선택 `--readonly`. `--sandbox`·`--live` 중 **정확히 하나** |
-| 종료 코드 | `0` stdin EOF로 정상 종료 · `10` 구버전 설치본(`location`·`apply_confirmed`·`H` 등 없음) · `20` sandbox 안전장치 실패(import 전·후) · `21` 인자 오류(모드 없음, **둘 다 줌**, `--base` 없음·폴더 아님, sandbox에 `--fakebin` 없음, live에 `--fakebin` 있음, 모르는 인자·중복) |
-| import 전 검사 (sandbox) | HOME≠실제 홈, `launchctl`·`pmset`·`osascript`가 모두 `--fakebin` 안, `--base`≠실제 `~/scripts`, `LOGNAME`·`USER`=`jazzdev`. HOME·`--fakebin`·찾은 명령·`--base`는 realpath 기준(링크·끝의 `/`로 빠져나가지 않음). 실제 홈은 `pwd`에서만 읽고 바꾸는 훅이 없음. **실제 `~/scripts`는 경로 문자열로만** 만들고 stat·realpath하지 않음(아래 "알려진 한계") |
+| 종료 코드 | `0` stdin EOF로 정상 종료 · `10` 구버전 설치본(`location`·`apply_confirmed`·`H` 등 없음) · `20` sandbox 안전장치 실패(import 전·후) · `21` 인자 오류(모드 없음, **둘 다 줌**, `--base` 없음, live에서 `--base`가 폴더 아님, sandbox에 `--fakebin` 없음, live에 `--fakebin` 있음, 모르는 인자·중복). sandbox에서 `--base`가 폴더 아님은 검사 3의 `20`(① 단계에서 실제 `~/scripts`를 stat하지 않으려고. M2b는 이를 사용 오류가 아니라 안전장치 실패로 표시) |
+| import 전 검사 (sandbox) | HOME≠실제 홈(stat 전 문자열과 realpath, 대소문자 무시. `..` 있으면 거부), HOME이 실제 `~/scripts` 안이 아님(stat 전 문자열·대소문자 무시, 그다음 realpath), `launchctl`·`pmset`·`osascript`가 모두 `--fakebin` 안, **`--base`=`$HOME/scripts`이고 링크 아님**(옵션 B, 2026-12-08), `LOGNAME`·`USER`=`jazzdev`. HOME·`--fakebin`·찾은 명령은 realpath 기준. `--base`는 **문자열로 먼저** `$HOME/scripts`와 비교하고(끝의 `/`·`.`은 통과, `..`·대소문자 차이는 거부), 같을 때만 sandbox HOME과 `$HOME/scripts`를 `lstat`해 링크면 거부. 그다음 `$HOME/scripts` 트리 안의 심볼릭 링크(`jazz_settings.py`·`alarms/`·`*.tmp` 등)도 따라가지 않고 찾아 거부. HOME 위쪽 조상의 링크(`/var`→`/private/var`)는 보지 않음. 실제 홈은 `pwd`에서만 읽고 바꾸는 훅이 없음. **검사 3은 실제 `~/scripts`를 stat·lstat·realpath하지 않음**(HOME이 검사 2에 걸리면 검사 3을 건너뜀). 검사 2는 HOME 자체를 stat·realpath함. HOME을 실제 `~/scripts` 안의 경로로 주면 문자열로 먼저 거부해 접근하지 않고, 링크를 거쳐 그쪽을 가리키면 HOME의 realpath만 하고 검사 3은 건너뜀 |
 | import 후 검사 (sandbox) | `j.AGENTS`가 HOME 아래, `j.PREFIX == "com.jazzdev.jazz."` |
 | 핸드셰이크 | `{"port", "token", "base", "pid", "location", "mode", "readonly"}` 한 줄. 그 뒤 stdout에는 아무것도 쓰지 않음. 토큰은 stderr에 쓰지 않음 |
 | `--readonly` | `ReadOnlyH(j.H)`가 경로·토큰과 상관없이 **모든 POST를 403**. GET은 그대로(S19②) |
@@ -85,8 +85,9 @@ env -i HOME="$PWD/desktop/.dev-home" PATH="$PWD/desktop/dev/fakebin:/usr/bin:/bi
 
 | # | 한계 | 남는 영향 | 막는 다른 겹 / 결정 |
 |---|---|---|---|
-| 1 | 실제 `~/scripts`가 심볼릭 링크(대상 X)이면 sandbox에서 `--base=X`가 import 전 검사 3을 통과 | launchd·pmset·실제 라벨은 HOME·PATH·LOGNAME 검사가 막음. 하지만 X의 `alarms.json`이 바뀌고, **409 확인 후 적용하면 `X/alarms/<id>.conf`가 다시 쓰이거나 지워짐** → 실제 예약은 그대로 `X/jazz.sh`를 실행하고 그 conf를 읽으므로(`jazz.sh:29`) 실제 알람의 검색어·볼륨·종료·켜짐이 바뀌거나 실패할 수 있음. `/api/test`는 `X/jazz.sh`를 sandbox env로 실행 | 적용은 409 확인을 거쳐야 함. 실제 `~/scripts`는 stat하지 않는 것이 현재 규칙. 닫는 방법은 남경 님 결정(A: 런타임 realpath, B: `--base`=`$HOME/scripts` 강제) |
-| 3 | sandbox에서 `--base`가 `~/scripts`가 아닌 다른 실제 설치 폴더면 막지 않음(ADR-0002 4절 3은 `~/scripts`만 정함) | 1과 같음 | M2b `SidecarManager`가 sandbox에서 `--base`를 `<dev-home>/scripts`로만 줌(S8·S9). 사이드카에서 막을지는 결정 사항(위 B) |
+| ~~1~~ | **닫힘 (옵션 B, 2026-12-08).** 실제 `~/scripts`가 심볼릭 링크(대상 X)여도 `--base=X`는 `$HOME/scripts`가 아니므로 검사 3에서 종료 20. 실제 `~/scripts`와 X에는 접근하지 않음 | — | `test_symlinked_real_scripts_closed` |
+| ~~3~~ | **닫힘 (옵션 B, 2026-12-08).** sandbox에서 `$HOME/scripts`가 아닌 다른 설치 폴더를 `--base`로 주면 import 전 종료 20 | — | `test_other_install_dir_blocked_before_import`. M2b `SidecarManager`는 HOME과 `--base`를 같은 dev-home 문자열에서 만들어야 함(대소문자·`/private` 차이도 거부되므로) |
+| 7 | 검사 3과 import 사이(및 그 뒤)에 `$HOME/scripts`나 그 안을 링크로 바꾸는 TOCTOU는 막지 않음. 하드 링크도 보지 않음 | 바꾼 링크가 실제 설치본을 가리키면 1과 같은 영향 | 위협 모델은 "개발 중 실수"(ADR-0001 7절)이고 `.dev-home`은 main 소유. import 직전 재검사는 창만 좁혀서 넣지 않음 |
 | 1′ | `prepare_dev_home.check_target`도 실제 `~/scripts`를 문자열로만 비교(같은 비대칭) | CLI에는 대상을 고르는 옵션이 없어 코드에서 `prepare(dev_home=…)`로 부를 때만 해당 | — |
 | 4 | stdin이 `/dev/null`이면 바로 종료 | 사이드카가 뜨자마자 꺼짐 | M2b가 stdin을 파이프로 연결해야 함 |
 | 6 | 서버는 `j.HOST`가 아니라 리터럴 `127.0.0.1`에 바인드 | 설치본의 `HOST`가 바뀌어도 루프백 밖으로 열리지 않음. Host 검사는 `j.HOST`·`localhost`를 그대로 씀 | ADR-0001 1절(`(j.HOST, 0)`) 문구 갱신 제안 |
@@ -114,7 +115,9 @@ env -i HOME="$PWD/desktop/.dev-home" PATH="$PWD/desktop/dev/fakebin:/usr/bin:/bi
 
 - 사이드카는 매번 env를 처음부터 만들어 띄웁니다: 임시 HOME, `PATH=<fakebin>:/usr/bin:/bin`, `LOGNAME=USER=jazzdev`, 임시 `JAZZ_FAKE_LOG`
 - 실제 HOME·PATH·사용자를 흉내 내는 우회 시도는 `--base`를 canary 스텁으로 줍니다. 가드가 고장 나 import까지 가도 스텁이 마커만 남기고 종료 99로 끝나므로 실제 LaunchAgents를 읽지 않습니다
-- `--base`=실제 `~/scripts`는 서브프로세스로 돌리지 않고 `preflight()`를 임시 "실제 홈"으로 단위 테스트합니다
+- sandbox의 `--base`·canary·스텁은 모두 임시 HOME의 `$HOME/scripts`에 둡니다(검사 3)
+- `--base`=실제 `~/scripts`는 서브프로세스로 돌리지 않고 `preflight()`를 임시 "실제 홈"으로 단위 테스트합니다. `os.stat`·`lstat`·`access`·`listdir`를 감싸 그 경로에 접근하지 않았음도 확인합니다
+- 409 복사본은 임시 HOME의 `Library/LaunchAgents`에 **다른 임시 폴더의 `jazz.sh`**를 실행하는 plist를 둬서 만듭니다(`live_dirs()`가 그 폴더를 돌려줌). launchctl은 가짜만 거칩니다
 - live 경로는 임시 폴더의 가짜 설치본으로만, 적용(POST) 없이 확인합니다
 - CI: `desktop.yml`의 `sidecar-unittest` step(저장소 루트, fakebin을 PATH 맨 앞에)
 

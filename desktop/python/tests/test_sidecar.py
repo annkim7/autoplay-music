@@ -8,7 +8,10 @@ pytest로도 돌아갑니다(unittest.TestCase만 씀).
   LOGNAME=USER=jazzdev, 임시 JAZZ_FAKE_LOG. 실제 launchctl·pmset·osascript는 실행하지 않습니다.
 - 실제 HOME·PATH·사용자 이름을 흉내 내는 우회 시도는 --base를 **canary 스텁**으로 줍니다. 가드가 고장 나
   import까지 가더라도 스텁이 마커만 남기고 곧바로 종료 99로 끝나, 실제 LaunchAgents를 읽지 않습니다.
-- --base = 실제 ~/scripts 경우는 서브프로세스로 돌리지 않고 preflight()를 임시 "실제 홈"으로 단위 테스트합니다.
+- sandbox --base는 $HOME/scripts(임시)만 허용됩니다(검사 3, 옵션 B). canary·스텁도 그 자리에 둡니다.
+- --base = 실제 ~/scripts 경우는 서브프로세스로 돌리지 않고 preflight()를 임시 "실제 홈"으로 단위 테스트하고,
+  그 경로를 stat·lstat하지 않았는지 os 함수를 감싸 확인합니다.
+- 409 복사본은 다른 base가 아니라, sandbox LaunchAgents에 다른 임시 폴더의 jazz.sh를 가리키는 plist를 둬서 만듭니다.
 - readonly가 아닌 사이드카에는 /api/test·/api/stop을 보내지 않습니다(jazz.sh를 띄우므로).
 - live 경로는 임시 폴더의 가짜 설치본 + 가짜 HOME·fakebin으로만, 적용(POST) 없이 확인합니다.
 """
@@ -98,8 +101,9 @@ class Base(unittest.TestCase):
         """prepare_dev_home으로 실제 jazz_settings 복사본을 만듦 (기본: sandbox HOME/scripts)."""
         return prepare_dev_home.prepare(repo=REPO, dev_home=dev_home or self.home)
 
-    def stub(self, source, name="stub"):
-        d = self.tmp / name
+    def stub(self, source, name="stub", home=False):
+        """home=True면 sandbox HOME의 $HOME/scripts에 만듦 (옵션 B: sandbox --base는 여기만 허용)."""
+        d = self.home / "scripts" if home else self.tmp / name
         d.mkdir()
         (d / "jazz_settings.py").write_text(source)
         return d
@@ -198,8 +202,18 @@ class TestArgs(Base):
         self.check21(["--sandbox", "--fakebin", str(FAKEBIN)])
         self.check21(["--sandbox", "--fakebin", str(FAKEBIN), "--base"])
 
-    def test_base_not_dir_exits_21(self):
-        self.check21(self.sandbox_args(self.tmp / "nope"))
+    def test_base_not_dir_exits_21_in_live(self):
+        """live만 ①에서 폴더인지 봄. sandbox는 --base를 ①에서 stat하지 않고 검사 3이 20으로 막음(아래)."""
+        self.check21(["--live", "--base", str(self.tmp / "nope")])
+
+    def test_base_not_dir_in_sandbox_exits_20(self):
+        """케이스별 메시지 (옵션 B 리뷰 #4): 다른 곳의 없는 폴더는 문자열 비교에서, $HOME/scripts 없음은 lstat에서."""
+        cases = ((self.tmp / "nope", "--base가 sandbox HOME의 $HOME/scripts가 아닙니다"),
+                 (self.home / "scripts", "--base($HOME/scripts): 없습니다"))
+        for base, want in cases:
+            r = self.run_sidecar(self.sandbox_args(base), self.env())
+            self.assert_blocked(r, 20, self.base)
+            self.assertIn(want, r.stderr.decode(), base)
 
     def test_unknown_or_duplicate_arg_exits_21(self):
         self.check21(self.sandbox_args(self.base, FAKEBIN, "--port", "8765"))
@@ -223,13 +237,19 @@ class TestTripwire(Base):
 
     def setUp(self):
         super().setUp()
-        self.base = self.stub(STUB_CANARY)
+        # canary는 sandbox HOME의 $HOME/scripts(임시 폴더)에. 그래야 의도한 검사 하나만 걸림(검사 3은 통과)
+        self.base = self.stub(STUB_CANARY, home=True)
 
-    def blocked(self, env, fakebin=FAKEBIN):
-        r = self.run_sidecar(self.sandbox_args(self.base, fakebin), env)
-        self.assert_blocked(r, 20, self.base)
+    def blocked(self, env, fakebin=FAKEBIN, base=None, canary=None):
+        default_base = base is None
+        base = self.base if default_base else base
+        r = self.run_sidecar(self.sandbox_args(base, fakebin), env)
+        self.assert_blocked(r, 20, canary or self.base)
         self.assertEqual(self.calls(), [])
-        return r.stderr.decode()
+        err = r.stderr.decode()
+        if env.get("HOME") == str(self.home) and default_base:
+            self.assertNotIn("--base", err, "의도한 검사만 걸려야 함")
+        return err
 
     def test_real_home_real_path(self):
         """표 1행: 실제 HOME·PATH·사용자 (12/4와 같음)."""
@@ -294,33 +314,234 @@ class TestTripwire(Base):
             (fb / n).symlink_to(other / n)
         self.blocked(self.env(PATH="%s:/usr/bin:/bin" % fb), fakebin=fb)
 
-    # --- --base = 실제 ~/scripts: 서브프로세스 대신 preflight를 임시 "실제 홈"으로 ---
-    def preflight(self, base, real_home, **env_over):
+    # --- 검사 3 (옵션 B, 2026-12-08): --base = $HOME/scripts, 링크 아님 ---
+    NOT_HOME_SCRIPTS = "--base가 sandbox HOME의 $HOME/scripts가 아닙니다"
+
+    def preflight(self, base, real_home=REAL_HOME, **env_over):
         args = {"mode": "sandbox", "base": str(base), "fakebin": str(FAKEBIN), "readonly": False}
         return sidecar.preflight(args, self.env(**env_over), str(real_home))
 
-    def test_base_is_real_scripts(self):
+    def preflight_traced(self, base, real_home):
+        """preflight가 건드린 경로를 기록 (stat·lstat·access·listdir). realpath·isdir·which도 결국 이 함수들을 부름."""
+        seen = []
+
+        def spy(name):
+            orig = getattr(os, name)
+
+            def f(p, *a, **k):
+                seen.append(os.fspath(p) if not isinstance(p, int) else p)
+                return orig(p, *a, **k)
+            return mock.patch.object(os, name, f)
+        with spy("stat"), spy("lstat"), spy("access"), spy("listdir"), spy("scandir"):
+            probs = self.preflight(base, real_home)
+        seen = [s for s in seen if isinstance(s, str)]
+        self.assertIn(str(self.home), seen, "감시가 동작함 (HOME은 stat됨)")
+        return probs, seen
+
+    def assert_untouched(self, seen, *roots):
+        for root in roots:
+            root = str(root).rstrip("/")
+            hits = [s for s in seen if s == root or s.startswith(root + "/")]
+            self.assertEqual(hits, [], "접근하면 안 되는 경로: %s" % root)
+
+    def test_base_is_real_scripts_rejected_without_touching_it(self):
+        """--base = (임시 가짜) 실제 ~/scripts → 거부. 그 폴더는 stat·lstat·realpath하지 않음."""
         fake_real = self.tmp / "realhome"
         (fake_real / "scripts").mkdir(parents=True)
-        probs = self.preflight(fake_real / "scripts", fake_real)
-        self.assertEqual(probs, ["--base가 실제 ~/scripts입니다"])
         link = self.tmp / "scripts-link"
         link.symlink_to(fake_real / "scripts")
-        self.assertIn("--base가 실제 ~/scripts입니다", self.preflight(link, fake_real))
-        self.assertIn("--base가 실제 ~/scripts입니다", self.preflight(str(fake_real / "scripts") + "/", fake_real))
+        for base in (fake_real / "scripts", str(fake_real / "scripts") + "/", link):
+            probs, seen = self.preflight_traced(base, fake_real)
+            self.assertEqual(probs, [self.NOT_HOME_SCRIPTS], base)
+            self.assert_untouched(seen, fake_real / "scripts", link)
 
-    def test_known_limit_symlinked_real_scripts(self):
-        """리뷰 #1 (알려진 한계, 결정 대기): 실제 ~/scripts가 링크면 그 대상 X를 --base로 줘도 검사 3은 통과.
-        실제 ~/scripts를 stat하지 않는다는 규칙의 결과. 런타임 realpath로 바꾸면 이 테스트를 뒤집을 것."""
+    def test_symlinked_real_scripts_closed(self):
+        """리뷰 #1 닫힘: 실제 ~/scripts가 X를 가리키는 링크여도 --base=X는 $HOME/scripts가 아니므로 거부.
+        (옵션 B 전에는 통과하던 경우.) 실제 ~/scripts와 X 모두 접근하지 않음."""
         fake_real = self.tmp / "realhome"
         fake_real.mkdir()
         target = self.tmp / "install-x"
         target.mkdir()
         (fake_real / "scripts").symlink_to(target)
-        self.assertNotIn("--base가 실제 ~/scripts입니다", self.preflight(target, fake_real))
+        probs, seen = self.preflight_traced(target, fake_real)
+        self.assertEqual(probs, [self.NOT_HOME_SCRIPTS])
+        self.assert_untouched(seen, fake_real / "scripts", target)
+
+    def test_other_install_dir_blocked_before_import(self):
+        """리뷰 #3 닫힘: sandbox에서 $HOME/scripts가 아닌 다른 설치 폴더 → import 전 20."""
+        other = self.stub(STUB_CANARY, "other-install")
+        err = self.blocked(self.env(), base=other, canary=other)
+        self.assertIn(self.NOT_HOME_SCRIPTS, err)
 
     def test_preflight_passes_clean_sandbox(self):
-        self.assertEqual(self.preflight(self.install(), REAL_HOME), [])
+        base = self.install()
+        self.assertEqual(str(base), str(self.home / "scripts"))
+        self.assertEqual(self.preflight(base), [])
+        self.assertEqual(self.preflight(str(base) + "/"), [], "끝의 '/'")
+        self.assertEqual(self.preflight("%s/./scripts" % self.home), [], "'.'")
+        self.assertEqual(self.preflight(base, HOME=str(self.home) + "/"), [], "HOME 끝의 '/'")
+
+    def test_ancestor_symlink_of_home_is_allowed(self):
+        """sandbox HOME 위쪽 조상의 링크(/var → /private/var 같은 경우)는 검사하지 않음 → 정상 통과."""
+        self.install()
+        anc = self.tmp / "anc-link"
+        anc.symlink_to(self.tmp)
+        home = anc / "home"
+        self.assertEqual(self.preflight(home / "scripts", HOME=str(home)), [])
+
+    def test_base_case_mismatch_rejected(self):
+        """대소문자: 정확히 같은 문자열만 통과 (macOS 기본 볼륨에서는 같은 폴더여도 거부, fail-closed)."""
+        self.install()
+        self.assertEqual(self.preflight(self.home / "Scripts"), [self.NOT_HOME_SCRIPTS])
+
+    def test_base_dotdot_escape_blocked(self):
+        """--base=$HOME/evil/../scripts, evil → 바깥 링크. 문자열로는 $HOME/scripts지만 커널은 바깥/scripts로 감."""
+        self.base.rename(self.tmp / "unused")
+        outside = self.tmp / "outside"
+        (outside / "sub").mkdir(parents=True)
+        (outside / "scripts").mkdir()
+        (outside / "scripts" / "jazz_settings.py").write_text(STUB_CANARY)
+        (self.home / "scripts").mkdir()
+        (self.home / "evil").symlink_to(outside / "sub")
+        base = "%s/evil/../scripts" % self.home
+        err = self.blocked(self.env(), base=base, canary=outside / "scripts")
+        self.assertIn("'..'", err)
+
+    def test_home_dotdot_blocked(self):
+        (self.home / "evil").symlink_to(self.tmp)
+        err = self.blocked(self.env(HOME="%s/evil/../home" % self.home), base=self.base)
+        self.assertIn("'..'", err)
+
+    def test_base_is_symlink_blocked(self):
+        """$HOME/scripts(= --base) 자체가 링크 → 20. 링크 대상의 canary는 import되지 않음."""
+        target = self.tmp / "link-target"
+        self.base.rename(target)
+        (self.home / "scripts").symlink_to(target)
+        for base in (self.home / "scripts", str(self.home / "scripts") + "/"):
+            err = self.blocked(self.env(), base=base, canary=target)
+            self.assertIn("심볼릭 링크", err)
+
+    def test_sandbox_home_is_symlink_blocked(self):
+        """sandbox HOME 자체가 링크 → 20 (실제 홈이 아닌 곳을 가리켜도)."""
+        link = self.tmp / "home-link"
+        link.symlink_to(self.home)
+        err = self.blocked(self.env(HOME=str(link)), base=link / "scripts")
+        self.assertIn("sandbox HOME: 심볼릭 링크", err)
+
+    # --- $HOME/scripts 안의 링크 (옵션 B 리뷰 #1) ---
+    def locked_vault(self):
+        """링크 대상을 둘 폴더. 권한 0o000으로 잠가, 사이드카가 링크를 따라가면 EACCES로 드러나게 함."""
+        if os.geteuid() == 0:
+            self.skipTest("root는 권한 0o000을 무시함")
+        vault = self.tmp / "vault"
+        (vault / "dir").mkdir(parents=True)
+        (vault / "jazz_settings.py").write_text(STUB_CANARY)
+        (vault / "file").write_text("x")
+        vault.chmod(0)
+        self.addCleanup(vault.chmod, 0o700)   # rmtree(setUp에서 먼저 등록)보다 먼저 실행됨
+        return vault
+
+    def test_file_symlink_inside_base_blocked(self):
+        """$HOME/scripts/jazz_settings.py가 링크 → BASE.resolve()가 대상 폴더가 되므로 import 전 20."""
+        vault = self.locked_vault()
+        (self.base / "jazz_settings.py").unlink()
+        (self.base / "jazz_settings.py").symlink_to(vault / "jazz_settings.py")
+        err = self.blocked(self.env(), base=str(self.base))
+        self.assertIn("--base($HOME/scripts) 안에 심볼릭 링크: jazz_settings.py", err)
+
+    def test_inner_symlinks_rejected_without_following(self):
+        """폴더 링크(alarms/)·하위 폴더의 .tmp 링크(atomic_write가 따라가 씀) 모두 거부. 링크 경로·대상은 열지 않음."""
+        vault = self.locked_vault()
+        (self.base / "state" / "sub").mkdir(parents=True)
+        cases = (("alarms", vault / "dir"), ("state/sub/alarms.json.tmp", vault / "file"))
+        for rel, target in cases:
+            link = self.base / rel
+            link.symlink_to(target)
+            probs, seen = self.preflight_traced(self.base, REAL_HOME)
+            self.assertEqual(probs, ["--base($HOME/scripts) 안에 심볼릭 링크: %s" % rel])
+            self.assertIn(str(self.base), seen, "트리 검사가 실행됨")
+            self.assert_untouched(seen, link, vault)
+            link.unlink()
+        self.assertEqual(self.preflight(self.base), [], "링크를 지우면 통과")
+
+    def test_many_inner_symlinks_listed_briefly(self):
+        for i in range(7):
+            (self.base / ("l%d" % i)).symlink_to(self.tmp / "nowhere")
+        self.assertEqual(self.preflight(self.base),
+                         ["--base($HOME/scripts) 안에 심볼릭 링크: l0, l1, l2, l3, l4 외 2개"])
+
+    def test_base_not_a_dir_blocked(self):
+        self.base.rename(self.tmp / "moved")
+        (self.home / "scripts").write_text("x")
+        self.assertEqual(self.preflight(self.home / "scripts"), ["--base($HOME/scripts): 폴더가 아닙니다"])
+
+    def test_home_inside_real_scripts_rejected(self):
+        """HOME이 (임시 가짜) 실제 ~/scripts 안이면 검사 2에서 거부 → 검사 3의 lstat·scandir가 그 안을 보지 않음.
+        경로 그대로·대소문자 차이는 stat 전에 문자열로, 링크를 거친 경우는 HOME의 realpath로 잡음."""
+        fake_real = self.tmp / "realhome"
+        inner = fake_real / "scripts" / "x"
+        (inner / "scripts").mkdir(parents=True)
+        hl = self.tmp / "home-to-real-scripts"
+        hl.symlink_to(inner)
+        cases = ((inner, "HOME이 실제 ~/scripts 안입니다", False),
+                 (fake_real / "scripts", "HOME이 실제 ~/scripts 안입니다", False),
+                 (fake_real / "Scripts" / "x", "HOME이 실제 ~/scripts 안입니다", False),
+                 (hl, "HOME이 실제 ~/scripts 안입니다 (링크를 거쳐)", True))
+        for home, want, via_link in cases:
+            seen = {}
+
+            def spy(name):
+                orig = getattr(os, name)
+
+                def f(p, *a, **k):
+                    if not isinstance(p, int):
+                        seen.setdefault(name, []).append(os.fspath(p))
+                    return orig(p, *a, **k)
+                return mock.patch.object(os, name, f)
+            args = {"mode": "sandbox", "base": str(Path(home) / "scripts"), "fakebin": str(FAKEBIN),
+                    "readonly": False}
+            with spy("stat"), spy("lstat"), spy("access"), spy("listdir"), spy("scandir"):
+                probs = sidecar.preflight(args, self.env(HOME=str(home)), str(fake_real))
+            self.assertIn(want, probs, home)
+            self.assertIn("검사 3 생략: HOME이 검사 2를 통과하지 못했습니다", probs)
+            # 링크를 거친 경우의 HOME realpath(lstat)만 예외. scandir·stat·listdir는 어느 경우에도 없음
+            names = ("stat", "access", "listdir", "scandir") if via_link else ("stat", "lstat", "access", "listdir",
+                                                                                "scandir")
+            for n in names:
+                self.assert_untouched(seen.get(n, []), fake_real / "scripts", fake_real / "Scripts")
+            self.assert_untouched(seen.get("lstat", []), inner / "scripts")
+
+    def test_home_case_variant_of_real_home_rejected(self):
+        """HOME이 실제 홈과 대소문자만 다름(macOS 기본 볼륨에선 같은 폴더) → 거부, 검사 3 생략, 실제 ~/scripts 미접근.
+        realpath는 대소문자를 정규화하지 않으므로 거부 쪽 비교를 대소문자 무시로 함. (임시 가짜 실제 홈만 사용)"""
+        fake_real = self.tmp / "realhome"
+        (fake_real / "scripts").mkdir(parents=True)
+        variant = self.tmp / "RealHome"
+        args = {"mode": "sandbox", "base": str(variant / "scripts"), "fakebin": str(FAKEBIN), "readonly": False}
+        seen = []
+        origs = {n: getattr(os, n) for n in ("stat", "lstat", "scandir", "listdir", "access")}
+
+        def wrap(n):
+            return lambda p, *a, **k: (seen.append(os.fspath(p)), origs[n](p, *a, **k))[1]
+        with mock.patch.multiple(os, **{n: wrap(n) for n in origs}):
+            probs = sidecar.preflight(args, self.env(HOME=str(variant)), str(fake_real))
+        self.assertIn("HOME이 실제 홈입니다", probs)
+        self.assertIn("검사 3 생략: HOME이 검사 2를 통과하지 못했습니다", probs)
+        self.assert_untouched(seen, fake_real / "scripts", variant / "scripts", variant)
+
+    def test_check3_skipped_when_home_is_real(self):
+        """검사 2 실패(HOME = 실제 홈) 시 검사 3은 건너뜀 → 그때의 $HOME/scripts(= 실제 ~/scripts)를 lstat하지 않음.
+        (실제 홈은 임시 가짜로 대체해 확인)"""
+        fake_real = self.tmp / "realhome"
+        (fake_real / "scripts").mkdir(parents=True)
+        args = {"mode": "sandbox", "base": str(fake_real / "scripts"), "fakebin": str(FAKEBIN), "readonly": False}
+        seen = []
+        orig = os.lstat
+        with mock.patch.object(os, "lstat", lambda p, *a, **k: (seen.append(os.fspath(p)), orig(p, *a, **k))[1]):
+            probs = sidecar.preflight(args, self.env(HOME=str(fake_real)), str(fake_real))
+        self.assertIn("HOME이 실제 홈입니다", probs)
+        self.assertIn("검사 3 생략: HOME이 검사 2를 통과하지 못했습니다", probs)
+        self.assert_untouched(seen, fake_real / "scripts")
 
     def test_preflight_has_no_override_hook(self):
         """실제 홈은 pwd에서만 읽음 (env로 바꾸는 훅이 있으면 그 자체가 우회로)."""
@@ -329,7 +550,8 @@ class TestTripwire(Base):
 
     # --- ⑤ import 후 재확인 ---
     def test_prefix_recheck_after_import(self):
-        base = self.stub(STUB_OK.replace('PREFIX = "com.jazzdev.jazz."', 'PREFIX = "com.other.jazz."'), "s5")
+        self.base.rename(self.tmp / "unused")
+        base = self.stub(STUB_OK.replace('PREFIX = "com.jazzdev.jazz."', 'PREFIX = "com.other.jazz."'), home=True)
         r = self.run_sidecar(self.sandbox_args(base), self.env())
         self.assert_blocked(r, 20, base, imported=True)
         self.assertIn("PREFIX", r.stderr.decode())
@@ -337,7 +559,8 @@ class TestTripwire(Base):
     def test_agents_recheck_after_import(self):
         src = STUB_OK.replace('AGENTS = pathlib.Path.home() / "Library" / "LaunchAgents"',
                               'AGENTS = pathlib.Path("/tmp/elsewhere/LaunchAgents")')
-        base = self.stub(src, "s5b")
+        self.base.rename(self.tmp / "unused")
+        base = self.stub(src, home=True)
         r = self.run_sidecar(self.sandbox_args(base), self.env())
         self.assert_blocked(r, 20, base, imported=True)
         self.assertIn("AGENTS", r.stderr.decode())
@@ -348,13 +571,13 @@ class TestCompat(Base):
     def test_old_install_exits_10(self):
         """409 가드가 없는 v4.0 미만 (location·apply_confirmed 없음)."""
         src = STUB_OK.replace("def location():", "def _location():").replace("def apply_confirmed", "def _ac")
-        base = self.stub(src)
+        base = self.stub(src, home=True)
         r = self.run_sidecar(self.sandbox_args(base), self.env())
         self.assert_blocked(r, 10, base, imported=True)
         self.assertIn("구버전", r.stderr.decode())
 
     def test_missing_handler_exits_10(self):
-        base = self.stub(STUB_OK.replace("class H: pass", ""))
+        base = self.stub(STUB_OK.replace("class H: pass", ""), home=True)
         r = self.run_sidecar(self.sandbox_args(base), self.env())
         self.assert_blocked(r, 10, base, imported=True)
 
@@ -432,6 +655,16 @@ class TestServer(Base):
         nums = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, int)}
         self.assertNotIn(8765, nums)
 
+    def test_restart_after_apply_passes_tree_check(self):
+        """적용으로 alarms/·state/가 생긴 뒤에도 링크 검사(옵션 B 리뷰 #1)에 걸리지 않고 다시 뜸."""
+        data = json.loads((self.base / "alarms.json").read_text())
+        self.assertEqual(self.req(self.port, "POST", "/api/apply", data, self.token)[0], 200)
+        self.assertTrue((self.base / "alarms").is_dir() and (self.base / "state").is_dir())
+        self.assertEqual(self.stop(self.p)[0], 0)
+        p2, hs2 = self.start(self.sandbox_args(self.base), self.env())
+        self.assertEqual(hs2["base"], self.hs["base"])
+        self.assertEqual(self.stop(p2)[0], 0)
+
     def test_apply_in_sandbox_records_only_to_calls_log(self):
         data = json.loads((self.base / "alarms.json").read_text())
         st, body = self.req(self.port, "POST", "/api/apply", data, self.token)
@@ -458,39 +691,65 @@ class TestServer(Base):
 
 # ---------- 409 복사본 가드를 그대로 통과 (사이드카에 새 판정 없음) ----------
 class TestCopyGuard409(Base):
+    """옵션 B 뒤에는 sandbox --base가 항상 $HOME/scripts라 "다른 base"로 복사본을 만들 수 없음.
+    대신 sandbox HOME의 LaunchAgents에 **다른 임시 폴더의 jazz.sh**를 실행하는 plist를 둬서 live_dirs()가
+    그 폴더를 돌려주게 함 → location().is_live = False. plist·jazz.sh 모두 임시 폴더 안, launchctl은 가짜만."""
+    LEGACY = "com.jazzdev.jazz.legacy.start"
+
     def setUp(self):
         super().setUp()
-        self.base = self.install(self.tmp / "elsewhere")          # base ≠ $HOME/scripts → 복사본
+        import plistlib
+        self.base = self.install()                                  # $HOME/scripts
+        self.other = self.tmp / "other-install"
+        self.other.mkdir()
+        (self.other / "jazz.sh").write_text("#!/bin/bash\nexit 0\n")   # 실행하지 않음 (경로만 쓰임)
+        self.agents = self.home / "Library" / "LaunchAgents"
+        self.agents.mkdir(parents=True)
+        with open(str(self.agents / (self.LEGACY + ".plist")), "wb") as f:
+            plistlib.dump({"Label": self.LEGACY,
+                           "ProgramArguments": ["/bin/bash", str(self.other / "jazz.sh"), "start", "legacy"]}, f)
         self.p, self.hs = self.start(self.sandbox_args(self.base), self.env())
         self.port, self.token = self.hs["port"], self.hs["token"]
         self.data = json.loads((self.base / "alarms.json").read_text())
 
+    def snapshot(self):
+        return {p.name: p.read_bytes() for p in self.agents.iterdir()}
+
     def test_copy_apply_returns_409_and_changes_nothing(self):
-        self.assertFalse(self.hs["location"]["is_live"])
+        self.assertEqual(self.hs["location"],
+                         {"base": os.path.realpath(str(self.base)), "live": [os.path.realpath(str(self.other))],
+                          "is_live": False})
+        before_agents = self.snapshot()
         before = (self.base / "alarms.json").read_bytes()
         st, body = self.req(self.port, "POST", "/api/apply", self.data, self.token)
         self.assertEqual(st, 409, body)
         self.assertTrue(body["needs_confirm"])
         self.assertEqual(body["location"], self.hs["location"])
         self.assertEqual([c for c in self.calls() if c.startswith("launchctl")], [])
-        self.assertFalse((self.home / "Library" / "LaunchAgents").exists())
+        self.assertEqual(self.snapshot(), before_agents, "LaunchAgents 목록·내용 그대로")
         self.assertEqual((self.base / "alarms.json").read_bytes(), before)
         wrong = dict(self.data, confirm_copy={"base": self.hs["base"], "live": ["/somewhere/else"]})
         self.assertEqual(self.req(self.port, "POST", "/api/apply", wrong, self.token)[0], 409)
+        self.assertEqual(self.snapshot(), before_agents)
+        self.assertEqual(sorted(p.name for p in self.other.iterdir()), ["jazz.sh"], "다른 폴더는 그대로")
 
     def test_confirmed_copy_apply_goes_to_sandbox_only(self):
+        import plistlib
         _, body = self.req(self.port, "POST", "/api/apply", self.data, self.token)
         loc = body["location"]
         ok = dict(self.data, confirm_copy={"base": loc["base"], "live": loc["live"]})
         st, body = self.req(self.port, "POST", "/api/apply", ok, self.token)
         self.assertEqual(st, 200, body)
-        agents = self.home / "Library" / "LaunchAgents"
-        self.assertTrue(all(p.name.startswith("com.jazzdev.jazz.") for p in agents.iterdir()))
-        import plistlib
-        with open(str(agents / "com.jazzdev.jazz.morning.start.plist"), "rb") as f:
+        names = sorted(p.name for p in self.agents.iterdir())
+        self.assertNotIn(self.LEGACY + ".plist", names, "설정에 없는 jazzdev 라벨은 정리됨")
+        self.assertTrue(names and all(n.startswith("com.jazzdev.jazz.") for n in names), names)
+        with open(str(self.agents / "com.jazzdev.jazz.morning.start.plist"), "rb") as f:
             pl = plistlib.load(f)
         self.assertEqual(pl["ProgramArguments"][1], str(Path(self.hs["base"]) / "jazz.sh"))
-        self.assertTrue(any("bootstrap" in c for c in self.calls()))
+        calls = self.calls()
+        self.assertTrue(any("bootstrap" in c for c in calls))
+        self.assertTrue(any(c.startswith("launchctl bootout") and self.LEGACY in c for c in calls), calls)
+        self.assertEqual(sorted(p.name for p in self.other.iterdir()), ["jazz.sh"], "다른 폴더는 그대로")
 
 
 # ---------- --readonly (S19②) ----------

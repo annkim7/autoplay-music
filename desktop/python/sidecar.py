@@ -23,6 +23,7 @@ import json
 import os
 import pwd
 import shutil
+import stat
 import sys
 import threading
 
@@ -79,9 +80,11 @@ def parse_args(argv):
         raise UsageError("--sandbox 또는 --live가 필요합니다")
     if values["--base"] is None:
         raise UsageError("--base가 필요합니다")
-    if not os.path.isdir(values["--base"]):
-        raise UsageError("--base 폴더가 없습니다")
     mode = "sandbox" if flags["--sandbox"] else "live"
+    # sandbox의 --base는 여기서 stat하지 않습니다. --base가 실제 ~/scripts여도 그 폴더에 접근하지 않도록,
+    # 폴더인지는 preflight() 검사 3이 문자열 비교를 통과한 뒤(= $HOME/scripts일 때만) lstat으로 봅니다(종료 20).
+    if mode == "live" and not os.path.isdir(values["--base"]):
+        raise UsageError("--base 폴더가 없습니다")
     if mode == "sandbox" and values["--fakebin"] is None:
         raise UsageError("--sandbox에는 --fakebin이 필요합니다")
     if mode == "live" and values["--fakebin"] is not None:
@@ -100,30 +103,97 @@ def _real(p):
     return os.path.realpath(os.path.abspath(p))
 
 
+def _has_dotdot(p):
+    return ".." in p.split(os.sep)
+
+
+def _same_any(p, roots):
+    """p가 roots 중 하나와 같은지 (문자열, 대소문자 무시). realpath는 대소문자를 정규화하지 않으므로
+    HOME=/Users/AnnKim 같은 변형이 macOS 기본 볼륨에서 실제 홈을 가리켜도 대소문자 구분 비교로는 통과합니다."""
+    p = p.casefold()
+    return any(p == r.casefold() for r in roots)
+
+
+def _within_any(p, roots):
+    """p가 roots 중 하나와 같거나 그 아래인지 (문자열만). 거부 쪽 비교라 대소문자를 무시합니다:
+    macOS 기본 볼륨에서 ~/Scripts/x도 실제 ~/scripts 안이므로, 무시해야 fail-closed입니다."""
+    p = p.casefold()
+    return any(p == r.casefold() or p.startswith(r.casefold().rstrip(os.sep) + os.sep) for r in roots)
+
+
+def _lstat_plain_dir(p):
+    """p 자체(마지막 구성요소)가 링크가 아닌 폴더인지 lstat으로만 봅니다. 문제면 이유 문자열, 아니면 None."""
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return "없습니다"
+    if stat.S_ISLNK(st.st_mode):
+        return "심볼릭 링크입니다"
+    if not stat.S_ISDIR(st.st_mode):
+        return "폴더가 아닙니다"
+    return None
+
+
 def preflight(args, environ, home):
     """sandbox import 전 검사 (ADR-0002 4절 1~4). 실패 이유 목록을 돌려줍니다(빈 목록 = 통과).
     environ·home을 인자로 받는 순수 함수라, 실제 홈이 걸린 경우도 임시 폴더로 단위 테스트합니다.
-    비교 기준 (대칭이 아님에 주의):
-    - HOME·--fakebin·찾은 명령·--base: realpath 기준 (심볼릭 링크·끝의 '/'로 빠져나가지 않게)
-    - 실제 ~/scripts: **경로 문자열로만** 만듭니다(실제 홈의 realpath + "/scripts", 그리고 pw_dir + "/scripts").
-      ~/scripts 자체는 stat·lstat·realpath하지 않습니다(사용자 규칙: 실제 ~/scripts를 건드리지 않음).
-      한계: 실제 ~/scripts가 다른 폴더 X를 가리키는 심볼릭 링크이면 --base=X는 이 검사를 통과합니다.
-      이 경우에도 HOME·PATH·LOGNAME 검사가 launchd·pmset·실제 라벨은 막습니다. 하지만 X의 파일은 바뀔 수
-      있습니다. 저장은 X/alarms.json을, 확인 후 적용(409 → confirm_copy)은 X/alarms/<id>.conf를 다시 쓰거나
-      지웁니다. 실제 예약은 여전히 X/jazz.sh를 실행하고 jazz.sh가 그 conf를 읽으므로(jazz.sh:29), **실제 알람의
-      검색어·볼륨·종료·켜짐이 바뀌거나 conf가 없어 실패**할 수 있습니다. /api/test는 X/jazz.sh를 sandbox env로
-      실행합니다. 닫는 방법(실제 ~/scripts 런타임 realpath 또는 --base = $HOME/scripts 강제)은 결정 사항(리뷰 #1·#3)."""
+
+    검사 2 (HOME ≠ 실제 홈): stat 전 경로 문자열로 한 번, realpath로 한 번 봅니다. 둘 다 **대소문자 무시**입니다
+    (거부 쪽 비교라 fail-closed. realpath가 대소문자를 정규화하지 않아 /Users/AnnKim이 실제 홈을 우회할 수 있었음).
+    HOME에 '..' 구성요소가 있으면 거부합니다. abspath는 '..'를
+    문자열로 접지만 커널·pathlib(j.AGENTS = Path.home()/…)은 링크를 먼저 따라가므로, 둘이 다른 곳을 볼 수 있습니다.
+    HOME이 실제 ~/scripts와 같거나 그 안이면 거부합니다. 먼저 **경로 문자열로만**(stat 전, 대소문자 무시) 보고,
+    다음으로 HOME의 realpath로 봅니다(링크를 거쳐 그쪽을 가리키는 경우. 이때 HOME의 realpath 자체는 피할 수 없지만
+    검사 3의 lstat·트리 검사는 건너뜁니다). 그래야 검사 3이 실제 ~/scripts 안을 lstat·scandir하지 않습니다.
+
+    검사 3 (옵션 B, 남경 님 결정 2026-12-08 · 리뷰 #1·#3): **--base는 sandbox HOME의 $HOME/scripts와 같고
+    링크가 아니어야** 합니다. 실제 ~/scripts(실제 홈 아래)에는 stat·lstat·realpath를 하지 않습니다.
+    - 검사 2가 실패하면 검사 3은 건너뜁니다. 그때의 $HOME/scripts는 실제 ~/scripts일 수 있기 때문입니다.
+    - 먼저 **문자열로만** 비교합니다: normpath(abspath(--base)) == normpath(abspath(HOME)) + "/scripts".
+      끝의 '/'와 '.'은 접히므로 통과하고, '..' 구성요소는 거부합니다(위와 같은 이유. --base=$HOME/l/../scripts에서
+      l이 링크면 ③의 realpath는 l의 대상 쪽으로 갑니다). 다르면 --base를 전혀 건드리지 않고 거부합니다.
+    - 문자열이 같을 때만 sandbox HOME과 $HOME/scripts(= --base)를 **lstat**합니다. 둘 중 하나라도 링크·폴더 아님·없음이면
+      거부합니다. 원래 --base 문자열이 아니라 정규화한 경로를 lstat합니다('link/'처럼 끝에 '/'가 있으면 lstat도 링크를 따라감).
+    - 둘 다 통과하면 $HOME/scripts 아래 **트리 전체**에서 심볼릭 링크를 찾아, 하나라도 있으면 거부합니다(링크는 따라가지 않음).
+      jazz_settings.py 링크면 BASE가 대상 폴더가 되고, alarms/·state/·X.tmp 링크면 쓰기가 대상 쪽으로 가기 때문입니다.
+      jazz.sh·jazz_settings.py는 링크를 만들지 않으므로(잠금은 폴더) 정상 사용 뒤에도 오탐이 없습니다.
+    - 열린 한계: ① 검사와 import 사이(및 그 뒤)에 누가 트리를 링크로 바꾸는 TOCTOU는 막지 않습니다. import 직전에
+      다시 검사해도 창이 좁아질 뿐이라 넣지 않았습니다. 위협 모델은 "개발 중 실수"이고 .dev-home은 main 소유입니다.
+      ② 하드 링크는 보지 않습니다(실제 설치본에 실수로 하드 링크를 걸 현실적 경로가 없음).
+    - 대소문자: 정확히 같은 문자열만 통과합니다(fail-closed). macOS 기본 볼륨은 대소문자를 구분하지 않아 $HOME/Scripts도
+      같은 폴더지만 거부됩니다. main(M2b SidecarManager)은 HOME과 --base를 **같은 dev-home 문자열**에서 만들므로
+      (ADR-0002 3절 env 표) 정상 sandbox는 영향이 없습니다. 대소문자를 무시하면 대소문자를 구분하는 볼륨에서
+      다른 항목을 lstat하게 되어 비교와 검사 대상이 엇갈립니다.
+    - sandbox HOME **위쪽** 조상 경로의 링크(macOS의 /var → /private/var, /tmp → /private/tmp)는 검사하지 않습니다.
+      그러면 정상 임시 폴더까지 막힙니다. 그래도 안전한 이유: $HOME/scripts의 realpath가 실제 ~/scripts가 되려면
+      ① realpath(HOME)이 실제 홈이거나(검사 2가 막음) ② HOME 자체나 $HOME/scripts가 링크여야(lstat이 막음) 합니다.
+    - live 모드(--live)에는 이 검사가 없습니다(preflight 자체를 부르지 않음).
+    그 밖의 비교: --fakebin·찾은 명령은 realpath 기준(링크·끝의 '/'로 빠져나가지 않게)."""
     problems = []
     real_home_rp = _real(home)
 
-    # 2. HOME ≠ 실제 홈
+    # 2. HOME ≠ 실제 홈, 그리고 HOME이 실제 ~/scripts 안이 아님
+    #    (안이면 검사 3의 lstat·트리 검사가 실제 ~/scripts 안을 보게 됨). 문자열 비교를 stat보다 먼저 합니다.
     env_home = environ.get("HOME", "")
+    real_homes = (os.path.normpath(os.path.abspath(home)), real_home_rp)
+    real_scripts = tuple(os.path.join(h, "scripts") for h in real_homes)
+    home_ok = False
     if not env_home:
         problems.append("HOME이 비어 있습니다")
-    elif not os.path.isabs(env_home) or not os.path.isdir(env_home):
-        problems.append("HOME이 있는 절대경로 폴더가 아닙니다")
-    elif _real(env_home) == real_home_rp:
+    elif not os.path.isabs(env_home) or _has_dotdot(env_home):
+        problems.append("HOME이 있는 절대경로 폴더가 아니거나 '..'가 있습니다")
+    elif _same_any(os.path.normpath(env_home), real_homes):
+        problems.append("HOME이 실제 홈입니다")                      # 경로 문자열만 봄 (대소문자 무시)
+    elif _within_any(os.path.normpath(env_home), real_scripts):
+        problems.append("HOME이 실제 ~/scripts 안입니다")          # 경로 문자열만 봄
+    elif not os.path.isdir(env_home):
+        problems.append("HOME이 있는 절대경로 폴더가 아니거나 '..'가 있습니다")
+    elif _same_any(_real(env_home), real_homes):
         problems.append("HOME이 실제 홈입니다")
+    elif _within_any(_real(env_home), real_scripts):
+        problems.append("HOME이 실제 ~/scripts 안입니다 (링크를 거쳐)")   # 검사 3의 lstat·scandir는 건너뜀
+    else:
+        home_ok = True
 
     # 1. launchctl·pmset·osascript가 모두 --fakebin 안
     fakebin_rp = _real(args["fakebin"])
@@ -137,17 +207,61 @@ def preflight(args, environ, home):
         elif os.path.dirname(_real(found)) != fakebin_rp:
             problems.append("%s가 --fakebin 밖에 있습니다: %s" % (name, found))
 
-    # 3. --base ≠ 실제 ~/scripts. --base만 realpath, 실제 ~/scripts는 경로 문자열(그 폴더를 stat하지 않음).
-    #    ~/scripts가 심볼릭 링크인 경우의 한계는 위 독스트링 참고
-    base_rp = _real(args["base"])
-    if base_rp in (os.path.join(real_home_rp, "scripts"), os.path.join(os.path.abspath(home), "scripts")):
-        problems.append("--base가 실제 ~/scripts입니다")
+    # 3. --base = $HOME/scripts, 링크 아님 (옵션 B). 순서가 안전성을 정합니다: 검사 2 통과 → 문자열 비교 → lstat
+    problems.extend(check_base(args["base"], env_home) if home_ok else
+                    ["검사 3 생략: HOME이 검사 2를 통과하지 못했습니다"])
 
     # 4. LOGNAME·USER = jazzdev (getpass.getuser()가 LOGNAME → USER 순으로 읽음)
     for key in ("LOGNAME", "USER"):
         if environ.get(key) != SANDBOX_USER:
             problems.append("%s가 %s가 아닙니다" % (key, SANDBOX_USER))
     return problems
+
+
+def check_base(base, env_home):
+    """검사 3 (preflight 독스트링 참고). env_home은 검사 2를 통과한 값이어야 합니다."""
+    if _has_dotdot(base):
+        return ["--base에 '..'가 있습니다"]
+    home_n = os.path.normpath(os.path.abspath(env_home))
+    want = os.path.join(home_n, "scripts")
+    if os.path.normpath(os.path.abspath(base)) != want:
+        return ["--base가 sandbox HOME의 $HOME/scripts가 아닙니다"]   # 문자열만 봄. --base에 접근하지 않음
+    problems = []
+    for label, p in (("sandbox HOME", home_n), ("--base($HOME/scripts)", want)):
+        why = _lstat_plain_dir(p)
+        if why:
+            problems.append("%s: %s" % (label, why))
+    if problems:
+        return problems
+    # 폴더 자체가 링크가 아니어도 안의 항목이 링크면 빠져나갑니다(옵션 B 리뷰 #1):
+    # jazz_settings.py → BASE = Path(__file__).resolve().parent가 링크 대상 폴더가 됨,
+    # alarms/·state/ → conf·상태 쓰기가 대상 쪽으로 감, X.tmp → atomic_write의 write_bytes가 링크를 따라가 대상에 씀.
+    links = _symlinks_in(want)
+    if links:
+        shown = ", ".join(links[:5]) + (" 외 %d개" % (len(links) - 5) if len(links) > 5 else "")
+        problems.append("--base($HOME/scripts) 안에 심볼릭 링크: %s" % shown)
+    return problems
+
+
+def _symlinks_in(top):
+    """top 아래 모든 심볼릭 링크의 상대 경로(정렬). 링크는 따라가지 않습니다:
+    os.walk는 entry.is_dir()로 링크 대상을 stat하므로 쓰지 않고, scandir + follow_symlinks=False로만 봅니다.
+    읽지 못하는 폴더가 있으면 그 경로를 문제로 돌려줍니다(fail-closed)."""
+    found, stack = [], [top]
+    while stack:
+        d = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                entries = list(it)
+        except OSError:
+            found.append("%s (읽지 못함)" % (os.path.relpath(d, top)))
+            continue
+        for e in entries:
+            if e.is_symlink():
+                found.append(os.path.relpath(e.path, top))
+            elif e.is_dir(follow_symlinks=False):
+                stack.append(e.path)
+    return sorted(found)
 
 
 # ---------- ④ ⑤ import 후 ----------
