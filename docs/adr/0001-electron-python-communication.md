@@ -89,7 +89,7 @@ Electron 앱은 이 로직을 **다시 짜지 않고 그대로 써야** 합니�
 | 비정상 종료 | 백오프 1→2→4→8→30초. 5분 안에 5번 실패하면 멈추고 Tray에 "설정 서버 중지됨 · 다시 시도" 표시. 종료 코드 10·20·21은 재시작하지 않음 |
 | **적용 중 재시작 금지** | POST(특히 `/api/apply`)가 진행 중이면 재시작·SIGTERM을 모두 막습니다. `/api/apply`는 LOCK을 잡은 채 관리자 암호 창(`run_admin`, `:330-331`)을 시간제한 없이 기다리기 때문입니다. |
 | 적용 중 사망 | 롤백(`:372-394`)이 실행되지 않았을 수 있습니다. 다시 띄운 뒤 `/api/config`의 `dirty`·`launchd_broken`(`:418-419`)을 확인해, 문제가 있으면 "적용이 중단됐습니다. 백업: <경로>" 화면을 띄웁니다. |
-| 앱 종료 | `before-quit`에서 적용 중이면 확인을 받습니다. 그다음 **앱이 띄운 자식 pid에만** stdin을 닫고 SIGTERM, 3초 뒤에도 살아 있으면 SIGKILL을 보냅니다. 8765의 외부 서버나 다른 프로세스에는 아무것도 하지 않습니다. `app.requestSingleInstanceLock()`으로 앱 중복 실행을 막습니다. |
+| 앱 종료 | `before-quit`에서 적용 중이면 확인을 받습니다. "적용 중"은 POST 진행 중뿐 아니라 **적용 세션 전체**(사라지는 예약 확인·백업·409 확인 대기 포함)입니다(M4). 세션 중에는 헬스체크 실패로도 재시작하지 않고, 강제 종료는 사람이 고른 뒤에만 합니다. 그다음 **앱이 띄운 자식 pid에만** stdin을 닫고 SIGTERM, 3초 뒤에도 살아 있으면 SIGKILL을 보냅니다. 8765의 외부 서버나 다른 프로세스에는 아무것도 하지 않습니다. `app.requestSingleInstanceLock()`으로 앱 중복 실행을 막습니다. |
 | 알람과의 관계 | launchd → `/bin/bash ~/scripts/jazz.sh`로 바로 실행됩니다(실기기 plist 4개 **[확인]**). 앱·사이드카가 꺼져 있어도 알람은 울립니다. |
 
 ### 6. 토큰과 renderer 경계
@@ -97,10 +97,11 @@ Electron 앱은 이 로직을 **다시 짜지 않고 그대로 써야** 합니�
 - 토큰은 **main 프로세스 메모리에만** 둡니다. 핸드셰이크 줄은 로그에 남기지 않습니다.
 - renderer는 Python에 직접 연결하지 않습니다. `preload`가 `contextBridge`로 정해진 함수만 노출합니다.
   - **M3(읽기 전용):** `getVersion()`, `getConfig()`, `getStatus()`, `getAppState()`, `onAppState(cb)`. `getAppState`·`onAppState`는 모드·사이드카 상태·live 판정·적용 중 사망 같은 배너 재료를 위해 M3에서 추가했습니다(토큰·포트·pid는 담지 않음). 쓰기 IPC는 아직 없습니다.
-  - **M4 이후(쓰기):** `save(d)`, `apply(d)`, `testPlay(a)`, `testStop()`, `onTrayState(cb)`.
+  - **M4(쓰기):** `save(d)`, `apply(d)`, `testPlay(a)`, `testStop()`, `setDraftDirty(dirty)`. `setDraftDirty`는 편집 폼의 미저장 여부를 main에 알려, 창 닫기·앱 종료 전 확인을 main의 네이티브 대화상자로 하기 위해 M4에서 추가했습니다(불리언만 받음).
+  - **M5(Tray):** `onTrayState(cb)`.
 - main의 IPC 핸들러
   - `event.senderFrame.url`이 앱 자체 페이지인지 확인
-  - payload를 검증. M3의 응답 검증은 손으로 쓴 함수이며, zod 도입 여부는 M4(쓰기 payload 검증)에서 정합니다.
+  - payload를 검증. 응답 검증(M3)과 쓰기 payload 검증(M4) 모두 **손으로 쓴 함수**입니다. zod는 쓰지 않습니다(2026-12-08 결정). 검증은 모양·타입만 보고, 시간·요일·볼륨 같은 의미 검증은 서버 `validate()` 한 곳에 둡니다.
   - payload의 `confirm_copy` 키는 **지움**. 복사본 적용 확인은 main의 네이티브 대화상자만 할 수 있습니다([ADR-0002](0002-data-dir-and-safety-rules.md)).
 - BrowserWindow: `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, `webSecurity: true`. `will-navigate`·`setWindowOpenHandler`·권한 요청은 모두 거부.
 - CSP: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data:` — renderer는 네트워크를 쓰지 않습니다.

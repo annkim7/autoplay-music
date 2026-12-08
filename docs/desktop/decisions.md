@@ -79,6 +79,14 @@
 - **ready 조건:** 핸드셰이크 뒤 `GET /api/ping`의 base가 기대값과 같을 때만 `ready`.
 - **S22 검증 방법:** CI가 테스트를 빌드보다 먼저 돌리므로, 테스트가 임시 폴더에 직접 빌드한 결과를 검사합니다.
 
+### M4 결정 (2026-12-08)
+
+- **zod:** 쓰지 않습니다. 응답·쓰기 payload 모두 손으로 쓴 검증(모양·타입)을 유지하고, 의미 검증은 서버 `validate()` 한 곳에 둡니다. zod는 설치하지 않습니다.
+- **Playwright E2E:** M6에서 도입하고 **CI 필수**로 둡니다. 설치는 M6에서 따로 승인받습니다. 그때까지 S15·S17의 E2E 이름(`smoke: 409 cancel changes nothing`, `delete warning cancel`)은 Vitest 통합 테스트 `applySmoke.test.ts`(실제 sandbox 사이드카 + 가짜 대화상자)가 대신합니다.
+- **409 취소 시 백업:** 409(복사본) 확인에서 취소하면(대화상자 오류 포함) **그 적용을 위해 만든 백업 폴더 하나만** 지웁니다(FsGuard 경유). 확인 뒤 재전송이나 그 밖의 실패(400·네트워크·500)에서는 요청이 서버에 닿았거나 닿았을 수 있어 백업을 남깁니다.
+- **IPC:** 쓰기 `save`·`apply`·`testPlay`·`testStop`과 미저장 상태 `setDraftDirty`. `onTrayState`는 M5.
+- **적용 중 종료(S12):** POST뿐 아니라 적용 세션 전체(확인·백업·409 확인 대기)를 "적용 중"으로 봅니다.
+
 ## 마일스톤 (한 단계 = PR 하나)
 
 #27 반론 댓글 3절의 갱신본입니다. M2는 리뷰 지적(🟡9)에 따라 M2a·M2b로 나눴습니다.
@@ -90,8 +98,8 @@
 | **M2a** 사이드카 | `desktop/python/sidecar.py`(모드 필수, import 전 안전장치, 호환성 검사, import 후 재확인, `--readonly`의 `ReadOnlyH`, 핸드셰이크, stdin 감시), `desktop/dev/fakebin`, `.dev-home` 준비 스크립트 | `test_sidecar.py`(unittest): 종료 10·20·21 / 우회 시도 4종 모두 종료 20 / import 후 재확인 / 임의 포트에서 Host 검사·토큰·409 동작 / `--readonly`면 모든 POST 403 / `getpass` 환경변수 우선 회귀 / stdin EOF → 종료. **S4:** PATH 첫 항목이 fakebin인지 단언 | M1 |
 | **M2b** 관리자 | `SidecarManager`(백오프, 바쁨·죽음 구분, 자식만 정리, 모드 강제), `safety.ts` | Vitest: `--sandbox` 없으면 거부, 패키징 전 `live` 불가, POST 중 재시작 없음, 종료 후 고아 프로세스 0, live 핸드셰이크 `base` 불일치 시 중지, S1① 비교 함수만(루트 주입, 임시 폴더 테스트. 실제 경로 배선은 하지 않음, 2026-12-08 14:38–14:49 결정). 로컬 스냅샷 절차 확정(S1 ②) | M2a |
 | **M3** 프록시·읽기 화면 | IPC 함수, `apiProxy`(토큰 주입·`confirm_copy` 제거·적용은 시간제한 없음), 응답 검증(손으로 쓴 함수, zod는 M4에서 결정), 설정·상태 읽기 화면과 배너(복사본·dirty·pmset·broken) | 계약 테스트(sandbox의 실제 `jazz_settings`에 모든 엔드포인트 호출 → zod 검사). renderer 번들에서 토큰 grep 0건 | M2b |
-| **M4** 편집·적용 | 편집 폼, 저장·적용, 409 → 네이티브 대화상자, 예약 삭제 경고, 적용 전 자동 백업, 암호 창 대기 표시, dirty·broken 배너, 닫기 전 미저장 확인 | **E2E 스모크(PR 필수):** 409 취소 → `calls.log`의 launchctl 0줄. 삭제 경고 취소 → 0줄. 백업 폴더 생성. 폼 "초안" / Tray "적용됨" 문구 구분 | M3 |
-| **M5** Tray | Tray 메뉴(`spawnChild` 사용), `nextAlarm.ts`, 재생/정지, Dock 숨김, 갱신 시점 | `nextAlarm` 표 기반 테스트 20개 이상. 메뉴 템플릿 스냅샷(dirty·broken 표시 포함). sandbox 정지 → fakebin 밖 `osascript` 0회 | M3 (M4와 병렬 가능) |
+| **M4** 편집·적용 | 편집 폼, 저장·적용, 409 → 네이티브 대화상자, 예약 삭제 경고, 적용 전 자동 백업, 암호 창 대기 표시, dirty·broken 배너, 닫기 전 미저장 확인 | **E2E 스모크(PR 필수):** 409 취소 → `calls.log`의 launchctl 0줄. 삭제 경고 취소 → 0줄. 백업 폴더 생성. 폼 "초안" / "적용됨" 문구 구분 (Tray "적용됨" 표시는 M5). M4의 E2E 스모크는 Playwright가 없어 Vitest 통합 테스트(`applySmoke.test.ts`, 실제 sandbox 사이드카 + 가짜 대화상자)가 같은 이름으로 대신하고, Playwright E2E는 M6에서 CI 필수로 도입 | M3 |
+| **M5** Tray | Tray 메뉴(`spawnChild` 사용), `nextAlarm.ts`, 재생/정지, Dock 숨김, 갱신 시점, Tray "적용됨" 표시(`onTrayState`) | `nextAlarm` 표 기반 테스트 20개 이상. 메뉴 템플릿 스냅샷(dirty·broken 표시 포함). sandbox 정지 → fakebin 밖 `osascript` 0회 | M3 (M4와 병렬 가능) |
 | **M6** E2E + 실기기 | 전체 Playwright(main push·nightly), 수동 체크리스트 이슈(#15 형식), TCC 확인 3항목 | E2E 통과. 실기기에서 `live-readonly` 확인 → **백업 후 사람이** 실제 적용 1회 → plist 4개·`pmset -g sched` 전후 비교 기록. TCC: 앱 재생 시 권한 요청 주체 / launchd 알람이 전과 같이 재생 / ad-hoc 재빌드 후 다시 묻는지 | M4, M5 |
 | **M7** 패키징 | 데모용 ad-hoc `.dmg`(arm64), `extraResources`에 `sidecar.py`(fakebin 제외), 아이콘, `release-notes/v5.0.md`, `release-notes/create-releases.sh`의 `RELEASES`(`:13-22`)에 v5.0 추가와 dmg 업로드 | 앱 안에 `fakebin`·`.dev-home` 없음(`npx asar list` + `ls Resources`). `sidecar.py`가 asar 밖에 있음 **[가정 확인]**. 같은 Mac에서 설치 → `~/scripts` 감지 | M6 |
 | **M8** 포트폴리오 | README "데스크톱 앱" 절, `docs/05-v5-electron.md`(12/4 사후 검토 포함), 스크린샷·데모 GIF, `docs/ai-collaboration.md` v5 절 | README 링크 검사 통과. GIF ≤ 5MB. `git diff v4.0..v5.0 -- '*.py' '*.sh' '*.html'`이 비어 있음을 명시 | M7 |
