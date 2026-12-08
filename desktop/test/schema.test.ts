@@ -85,4 +85,54 @@ describe('banners (읽기 화면)', () => {
     expect(ids(a)).toStrictEqual(['readonly', 'sidecar', 'live-mixed', 'interrupted'])
     expect(ids(app({ interruptedApply: { checking: false, dirty: false, launchd_broken: [] } }))).toStrictEqual(['sandbox'])
   })
+
+  it('섞인 상태: 읽기 전용으로 띄웠을 때와 띄우지 못했을 때 문구를 구분, 복사본 배너는 내지 않음', () => {
+    const live = { kind: 'mixed' as const, dirs: ['/a', '/s'], applyBlocked: true, notes: ['섞임'] }
+    const shown = app({
+      mode: 'live-readonly',
+      modeNotice: '섞인 상태라 읽기 전용으로 낮췄습니다',
+      live: { ...live, shownBase: '/s' },
+      sidecar: { state: 'ready', busy: false },
+    })
+    const copyCfg = cfg({ location: { base: '/s', live: ['/a', '/s'], is_live: false } })
+    expect(ids(shown, copyCfg)).toStrictEqual(['readonly', 'mode-notice', 'live-mixed'])
+    const m = banners(shown, copyCfg).find((b) => b.id === 'live-mixed')
+    const text = m?.lines.join('\n') ?? ''
+    expect(text).toMatch(/읽기 전용으로 띄웠습니다\(기준 폴더: \/s\)/)
+    expect(text).toMatch(/적용을 막습니다/)
+    expect(text).not.toMatch(/띄우지 않아/)
+
+    // ready가 아니면 "띄웠습니다"라고 말하지 않음: 실패·정지는 "띄우려 했으나", 준비·재시도 중은 "띄우는 중"
+    const mixedText = (sidecar: AppStateView['sidecar']) =>
+      banners(app({ mode: 'live-readonly', live: { ...live, shownBase: '/s' }, sidecar }), undefined)
+        .find((b) => b.id === 'live-mixed')
+        ?.lines.join('\n') ?? ''
+    for (const s of [
+      { state: 'failed', busy: false, reason: 'base-mismatch' },
+      { state: 'stopped', busy: false },
+    ] as const) {
+      const t = mixedText(s)
+      expect(t).toMatch(/띄우려 했으나 멈춰 설정을 보여 줄 수 없습니다/)
+      expect(t).not.toMatch(/띄웠습니다/)
+      expect(t).toMatch(/적용을 막습니다/)
+    }
+    for (const s of [
+      { state: 'starting', busy: false },
+      { state: 'backoff', busy: false, retryInMs: 2000 },
+      { state: 'idle', busy: false },
+    ] as const) {
+      const t = mixedText(s)
+      expect(t).toMatch(/띄우는 중입니다/)
+      expect(t).not.toMatch(/띄웠습니다|띄우려 했으나/)
+    }
+
+    const notShown = app({ mode: 'live-readonly', live, sidecar: { state: 'not-started', busy: false, message: '설치본 없음' } })
+    const n = banners(notShown, undefined).find((b) => b.id === 'live-mixed')
+    expect(n?.lines.join('\n')).toMatch(/띄우지 않아 설정을 보여 줄 수 없습니다/)
+    expect(n?.lines.join('\n')).not.toMatch(/읽기 전용으로 띄웠습니다/)
+    expect(ids(notShown)).toStrictEqual(['readonly', 'sidecar', 'live-mixed'])
+
+    // 섞인 상태가 아니면 복사본 배너는 그대로
+    expect(ids(app({ mode: 'live' }), copyCfg)).toContain('copy')
+  })
 })

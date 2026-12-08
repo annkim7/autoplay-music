@@ -11,6 +11,7 @@ import { AppStateStore } from './appState'
 import { realpathNearest } from './fsGuard'
 import { HealthMonitor } from './health'
 import { registerIpc } from './ipcHandlers'
+import { planLiveLaunch } from './launchPlan'
 import { decideLiveLocation, readLaunchAgents } from './liveLocation'
 import type { LiveLocation } from './liveLocation'
 import { buildSidecarLaunch, MODE_ENV, resolveMode } from './safety'
@@ -66,7 +67,9 @@ app.on('second-instance', () => {
  * 사이드카 배선 (M3).
  * - sandbox: `.dev-home`·`dev/fakebin`으로 띄웁니다(dev-home은 `python3 dev/prepare_dev_home.py`로 미리 준비).
  * - live 계열: **앱 런타임에서만** 실제 LaunchAgents를 읽어 설치 위치를 판정하고(S16, liveLocation), 그 값을
- *   `expectedLiveBase`로 넘깁니다. 섞인 상태거나 설치본 파일이 없으면 사이드카를 띄우지 않고 화면에 이유를 보여 줍니다.
+ *   `expectedLiveBase`로 넘깁니다. 설치본 파일이 없으면 사이드카를 띄우지 않고 화면에 이유를 보여 줍니다.
+ * - 섞인 상태(mixed): 설정을 보여 주려고 **읽기 전용**(`--live --readonly --base <기준 폴더>`)으로 띄우고, 모드를
+ *   live-readonly로 낮춰 프록시도 모든 POST를 거부합니다. 기준 폴더 규칙·안 띄우는 경우는 launchPlan.ts.
  * - 핸드셰이크 뒤 `GET /api/ping`의 base를 확인한 다음에 ready가 됩니다. 15초마다 헬스체크합니다.
  */
 let sidecar: SidecarManager | undefined
@@ -80,6 +83,10 @@ function langValue(): string {
 interface Planned {
   launch?: SidecarLaunch
   live?: LiveLocation
+  /** 프록시·앱 상태에 쓰는 실제 모드(섞인 상태면 live-readonly로 낮춤) */
+  effectiveMode: AppMode
+  expectedLiveBase?: string
+  modeNotice?: string
   notStarted?: string
 }
 
@@ -87,6 +94,7 @@ function planLaunch(mode: AppMode): Planned {
   const root = app.getAppPath()
   if (mode === 'sandbox') {
     return {
+      effectiveMode: mode,
       launch: buildSidecarLaunch('sandbox', {
         packaged: app.isPackaged,
         lang: langValue(),
@@ -94,46 +102,39 @@ function planLaunch(mode: AppMode): Planned {
       }),
     }
   }
-  // live 계열: 실제 계정의 홈·이름. 이 경로는 테스트에서 실행되지 않습니다(S4).
+  // live 계열: 실제 계정의 홈·이름. 이 경로는 테스트에서 실행되지 않습니다(S4). 판단 규칙은 launchPlan.ts(순수 함수).
   const me = userInfo()
-  const live = decideLiveLocation(readLaunchAgents(join(me.homedir, 'Library', 'LaunchAgents')), {
+  const realpath = (p: string): string => realpathNearest(p)
+  const live = decideLiveLocation(readLaunchAgents(join(me.homedir, 'Library', 'LaunchAgents')), { home: me.homedir, realpath })
+  return planLiveLaunch(mode, live, {
+    packaged: app.isPackaged,
+    lang: langValue(),
     home: me.homedir,
-    realpath: (p) => realpathNearest(p),
+    user: me.username,
+    exists: (p) => existsSync(p),
+    realpath,
   })
-  if (live.kind === 'mixed' || !live.base) {
-    return { live, notStarted: '알람 예약이 여러 폴더를 가리켜(섞인 상태) 설정 서버를 띄우지 않았습니다' }
-  }
-  const missing = ['jazz_settings.py', 'jazz.sh'].filter((f) => !existsSync(join(live.base as string, f)))
-  if (missing.length) {
-    return { live, notStarted: `설치 위치에 ${missing.join(', ')}이(가) 없습니다. 앱은 파일을 설치하거나 복사하지 않습니다` }
-  }
-  return {
-    live,
-    launch: buildSidecarLaunch(mode, {
-      packaged: app.isPackaged,
-      lang: langValue(),
-      live: { liveBase: live.base, liveHome: me.homedir, liveUser: me.username },
-    }),
-  }
 }
 
 function startApp(): void {
   const decision = resolveMode({ packaged: app.isPackaged, envMode: process.env[MODE_ENV] })
   if (decision.forced) console.warn(`mode: ${decision.forced}`)
-  const mode = decision.mode
 
   let plan: Planned
   try {
-    plan = planLaunch(mode)
+    plan = planLaunch(decision.mode)
   } catch (e) {
-    plan = { notStarted: `사이드카 실행 준비 실패: ${e instanceof Error ? e.message : String(e)}` }
+    plan = { effectiveMode: decision.mode, notStarted: `사이드카 실행 준비 실패: ${e instanceof Error ? e.message : String(e)}` }
   }
+  const mode = plan.effectiveMode
+  if (plan.modeNotice) console.warn(`mode: ${plan.modeNotice}`)
+  const modeNotice = [decision.forced, plan.modeNotice].filter(Boolean).join(' / ')
 
   // 프록시는 아래에서 만든 관리자를 씁니다(없으면 항상 not-ready).
   const mgrRef: { current: SidecarManager | undefined } = { current: undefined }
   const store: AppStateStore = new AppStateStore({
     mode,
-    ...(decision.forced ? { modeNotice: decision.forced } : {}),
+    ...(modeNotice ? { modeNotice } : {}),
     ...(plan.live ? { live: plan.live } : {}),
     getConfig: () => proxy.get('config'),
   })
@@ -168,7 +169,7 @@ function startApp(): void {
     launch: plan.launch,
     script: join(app.getAppPath(), 'python', 'sidecar.py'),
     verifyReady: (conn: Parameters<typeof verifyPing>[0]) => verifyPing(conn),
-    ...(plan.live?.base ? { expectedLiveBase: plan.live.base } : {}),
+    ...(plan.expectedLiveBase ? { expectedLiveBase: plan.expectedLiveBase } : {}),
   }
   sidecar = new SidecarManager(opts)
   mgrRef.current = sidecar

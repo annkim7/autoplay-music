@@ -254,6 +254,11 @@ export interface SidecarView {
 export interface LiveLocationView {
   readonly kind: 'single' | 'none' | 'mixed'
   readonly base?: string
+  /**
+   * 섞인 상태(mixed)에서 설정을 보여 주려고 읽기 전용으로 띄운 기준 폴더. `base`(실제 설치 위치)와 다릅니다:
+   * mixed에는 실제 설치 위치가 하나로 정해지지 않으므로 `base`는 비워 둡니다.
+   */
+  readonly shownBase?: string
   readonly dirs: readonly string[]
   readonly applyBlocked: boolean
   readonly notes: readonly string[]

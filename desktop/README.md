@@ -249,9 +249,10 @@ env 키(ADR-0002 3절): sandbox는 `HOME`·`PATH`·`LOGNAME`·`USER`·`LANG` 5�
 | `src/main/appState.ts` | 화면 배너 재료: 모드, 사이드카 상태(포트·pid·토큰 없음), live 판정, **적용 중 사망 확인**(`diedDuringRequest`를 붙잡아 두었다가 다시 ready가 되면 `/api/config`의 `dirty`·`launchd_broken`을 확인. 둘 다 문제없으면 표시를 지우고, 확인 중 또 죽으면 세대 번호로 오래된 응답을 버림), 사이드카 `location.live`와 main 판정이 다르면 적용 차단 |
 | `src/main/ipcHandlers.ts` | 읽기 채널 4개(`getVersion`·`getConfig`·`getStatus`·`getAppState`) 등록. 모든 핸들러가 먼저 발신 프레임 URL 확인 |
 | `src/main/sidecarManager.ts` | `verifyReady` 옵션 추가: 핸드셰이크 뒤 `GET /api/ping`의 base가 같아야 `ready`(다르면 `base-mismatch`로 중지, 응답 없으면 백오프). 확인 전에는 `connection`·`beginRequest()`를 쓸 수 없음 |
-| `src/main/index.ts` | `requestSingleInstanceLock()`, 모드별 계획(live 계열: 실제 LaunchAgents 판정 → 섞인 상태·설치본 파일 없음이면 사이드카를 띄우지 않고 이유 표시), 프록시·앱 상태·헬스체크·IPC 배선, 세션 CSP는 `cspFor(devServerUrl)` |
+| `src/main/launchPlan.ts` | live 계열 실행 계획 **순수 함수** `planLiveLaunch(mode, live, {home, user, exists, realpath, …})`(파일 존재 확인·realpath는 주입). single·none: 설치본(`jazz_settings.py`·`jazz.sh`)이 있으면 요청 모드 그대로, 없으면 띄우지 않고 이유 표시. **섞인 상태(mixed)는 설정을 보여 주려고 읽기 전용(`--live --readonly --base <기준 폴더>`)으로 띄우고**, `live`를 골랐어도 모드를 `live-readonly`로 낮춰 main 프록시도 모든 POST를 거부(사이드카 `--readonly` 403과 이중), 판정의 적용 차단도 유지. 기준 폴더 `pickMixedBase`: 설치본 두 파일이 다 있는 폴더 중 `<home>/scripts`(realpath) 우선, 아니면 이름순 첫 번째. 그런 폴더가 없으면 띄우지 않고 이유 표시. 판정의 `base`는 mixed에서 비워 두고 고른 폴더는 `shownBase`·`expectedLiveBase`로 따로 둠 |
+| `src/main/index.ts` | `requestSingleInstanceLock()`, 모드별 계획(live 계열: 실제 LaunchAgents 판정 → `planLiveLaunch`), 프록시·앱 상태는 계획이 낸 실제 모드(`effectiveMode`)로, 낮춘 이유는 `modeNotice`. 헬스체크·IPC 배선, 세션 CSP는 `cspFor(devServerUrl)` |
 | `src/preload/*` | `window.jazz`: `getVersion`·`getConfig`·`getStatus`·`getAppState`·`onAppState(cb)`(이벤트 객체는 넘기지 않고 해제 함수 반환) |
-| `src/renderer/src/*` | 읽기 화면: 알람 표, pmset·launchd·로그, 배너(sandbox/읽기 전용, 사이드카 상태·`safety-failed` 원인, 섞인 상태, 적용 중 사망, 복사본(`is_live` 거짓), 설정 파일 경고, dirty, pmset 미적용, 등록되지 않은 예약). 편집 없음 |
+| `src/renderer/src/*` | 읽기 화면: 알람 표, pmset·launchd·로그, 배너(sandbox/읽기 전용, 사이드카 상태·`safety-failed` 원인, 섞인 상태(사이드카가 ready면 기준 폴더와 "보기만 가능·적용 차단", 실패·정지면 "띄우려 했으나 멈춤", 띄우는 중·재시도 중이면 "띄우는 중", 띄우지 않았으면 그 사실을 구분), 적용 중 사망, 복사본(`is_live` 거짓, 섞인 상태에서는 섞인 상태 배너로 대신함), 설정 파일 경고, dirty, pmset 미적용, 등록되지 않은 예약). 편집 없음 |
 
 ### 쓰기 IPC를 아직 노출하지 않는 이유
 
@@ -274,6 +275,7 @@ POST는 시간 제한이 없으므로(ADR-0001 5절·S12), 사이드카가 응�
 |---|---|
 | `test/apiProxy.test.ts` | S15 `strips confirm_copy from renderer`, S19① `live-readonly rejects all POST`, 허용 목록(`/`·`__proto__` 등 거부), POST 시간 제한 없음·GET 10초, begin/end 짝, 오류에 포트·토큰 없음, 409 → needs-confirm. **계약:** 임시 dev-home의 실제 sandbox 사이드카에 GET 3개 스키마 검증, save·apply(sandbox만), **복사본 base에서 renderer가 맞는 `confirm_copy`를 넣어도 409이고 `calls.log`에 launchctl 0줄**(임시 HOME의 LaunchAgents에 다른 임시 폴더 `jazz.sh` plist). `/api/test`·`/api/stop`은 `jazz.sh`를 `start_new_session`으로 띄워 정리 대상 밖이 되므로 계약 테스트에서 부르지 않음 |
 | `test/liveLocation.test.ts` | S16 `mixed dirs block apply`(판정 → 프록시 apply 거부), single/none, `Program`·`~`·대소문자, 깨진·바이너리 plist, jazz.sh 링크, 임시 폴더 `readLaunchAgents`, 사이드카 목록 불일치 → 차단. 홈은 가짜 문자열이나 임시 폴더 |
+| `test/launchPlan.test.ts` | 섞인 상태: `live` 요청 → `--live --readonly --base <기준 폴더>`·모드 `live-readonly`·핸드셰이크 기대 `live/readonly`, 기준 폴더 규칙(설치본 없는 폴더 제외·`<home>/scripts` 링크도 realpath로 우선·이름순), 어느 폴더에도 설치본이 없으면 안 띄움, 프록시가 apply 포함 모든 POST 거부(전송 0회)·적용 차단 이유 유지. **통합:** 임시 폴더의 가짜 live 사이드카(섞인 목록 보고)가 ready, 목록 일치/불일치. 임시 폴더만 씀 |
 | `test/fsGuard.test.ts` | S20 `writes only under allowed roots`(밖·형제 이름·`..`·링크 탈출·끊어진 링크 거부), `/var`→`/private/var`, src/main의 fs 쓰기 경로는 `fsGuard.ts`뿐(소스 검사: `fs/promises` 전부·namespace/default import·쓰기 함수와 `promises` 이름 import·재내보내기·동적 `import()`·`require()`·`getBuiltinModule()`·쓰기 함수 맨 호출을 금지. 우회 사례마다 회귀 케이스와 대조군). 정적 검사라 변수에 담은 간접 접근은 원리상 못 잡으며, 리뷰로 보완 |
 | `test/bundle.test.ts` | S22 `renderer has no token plumbing`: CI가 테스트를 빌드보다 먼저 돌리므로 **테스트가 직접** `electron-vite` `build()`로 임시 폴더에 빌드한 뒤 renderer·preload에서 `X-Token`·`127.0.0.1`·`localhost:<포트>`·`authHeaders`·`/api/…` 0건. 대조군: main 번들에서는 찾아짐. 로컬 `out/`이 있으면 그것도 검사. 빌드 meta CSP = ADR 원문 |
 | `test/cspDev.test.ts` | 개발/빌드 CSP 분기, 완화 범위 고정 |

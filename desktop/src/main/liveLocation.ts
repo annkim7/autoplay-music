@@ -6,7 +6,7 @@
  *   이름이 정확히 `jazz.sh`인 인자의 부모 폴더를 모읍니다(대소문자 구분: Python `Path(a).name == "jazz.sh"`와 같게).
  *   `~`·`~/`는 홈으로 펼치고, 폴더는 주입한 realpath로 맞춘 뒤 정렬합니다.
  * - 정확히 한 폴더 → 그 폴더(`single`). 하나도 없으면 `~/scripts`의 realpath(`none`).
- *   **여러 폴더면 "섞인 상태"(`mixed`)로 보고 적용을 막습니다.**
+ *   **여러 폴더면 "섞인 상태"(`mixed`)로 보고 적용을 막습니다.** (사이드카는 읽기 전용으로 띄움: launchPlan.ts)
  * - 읽지 못한 plist는 Python처럼 건너뜁니다. 단, XML이 아닌(바이너리) plist에 `jazz.sh` 글자가 들어 있으면
  *   Python은 읽지만 여기서는 읽지 못하므로 판정이 어긋날 수 있어 **적용을 막습니다**(fail-closed).
  *
@@ -260,6 +260,8 @@ export function decideLiveLocation(files: readonly PlistFile[], opts: DecideOpti
 /**
  * 사이드카 핸드셰이크의 `location.live`와 main 판정이 같은지(둘 다 정렬된 폴더 목록).
  * 다르면 규칙이 어긋난 것이므로 적용을 막습니다(S16 보조).
+ * mixed에서도 그대로 성립합니다: 읽기 전용으로 띄운 사이드카(`--base`는 기준 폴더 하나)도 `live_dirs()`로 같은
+ * 정렬 목록 전체를 보고하므로 `decision.dirs`와 비교합니다(기준 폴더 자체는 SidecarManager의 expectedLiveBase가 확인).
  */
 export function sameLiveDirs(decision: LiveLocation, sidecarLive: readonly string[]): boolean {
   const mine = decision.kind === 'none' ? [decision.base ?? ''] : decision.dirs

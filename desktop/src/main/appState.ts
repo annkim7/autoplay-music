@@ -59,7 +59,7 @@ export class AppStateStore {
     this.#sidecar = { state: 'not-started', busy: false }
   }
 
-  /** 사이드카를 띄우지 않을 때(섞인 상태 등) 이유를 보여 줍니다. */
+  /** 사이드카를 띄우지 않을 때(설치본 파일 없음 등) 이유를 보여 줍니다. */
   setNotStarted(message: string): void {
     this.#sidecar = { state: 'not-started', busy: false, message }
     this.#emit()

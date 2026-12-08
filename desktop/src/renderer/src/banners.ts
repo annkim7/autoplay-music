@@ -49,6 +49,29 @@ export function sidecarBanner(app: AppStateView): Banner | undefined {
   }
 }
 
+/**
+ * 섞인 상태 배너의 마지막 줄. 섞인 상태에서는 설정을 보여 주려고 사이드카를 **읽기 전용**으로 띄웁니다(2026-12-08 결정).
+ * 띄운 경우(기준 폴더 있음)와 띄우지 못한 경우(어느 폴더에도 설치본 없음, 이유는 sidecar 배너)를 구분합니다.
+ */
+function mixedLines(app: AppStateView): string[] {
+  const live = app.live
+  if (!live || live.kind !== 'mixed') return ['이 상태에서는 적용을 막습니다.']
+  const state = app.sidecar.state
+  if (!live.shownBase || state === 'not-started') {
+    return ['설정 서버를 띄우지 않아 설정을 보여 줄 수 없습니다. 이 상태에서는 적용을 막습니다.']
+  }
+  const blocked = '보기만 가능하고 저장·적용·재생 테스트는 막혀 있습니다. 섞인 상태가 풀릴 때까지 적용을 막습니다.'
+  if (state === 'ready') {
+    return [`설정을 보여 주려고 설정 서버를 읽기 전용으로 띄웠습니다(기준 폴더: ${live.shownBase}).`, blocked]
+  }
+  if (state === 'failed' || state === 'stopped') {
+    // 이유는 sidecar 배너가 보여 줍니다.
+    return [`설정 서버를 읽기 전용으로 띄우려 했으나 멈춰 설정을 보여 줄 수 없습니다(기준 폴더: ${live.shownBase}).`, blocked]
+  }
+  // idle·starting·backoff·stopping: 아직(또는 다시) 띄우는 중
+  return [`설정 서버를 읽기 전용으로 띄우는 중입니다(기준 폴더: ${live.shownBase}). 준비되면 설정을 보여 줍니다.`, blocked]
+}
+
 export function banners(app: AppStateView | undefined, cfg: ConfigView | undefined): Banner[] {
   const out: Banner[] = []
   if (app) {
@@ -65,7 +88,7 @@ export function banners(app: AppStateView | undefined, cfg: ConfigView | undefin
         id: 'live-mixed',
         level: 'error',
         title: app.live.kind === 'mixed' ? '알람 예약이 여러 폴더를 가리킵니다 (섞인 상태)' : '설치 위치를 확정할 수 없습니다',
-        lines: [...app.live.notes, ...app.live.dirs.map((d) => `· ${d}`), '이 상태에서는 적용을 막습니다.'],
+        lines: [...app.live.notes, ...app.live.dirs.map((d) => `· ${d}`), ...mixedLines(app)],
       })
     }
     const ia = app.interruptedApply
@@ -85,7 +108,9 @@ export function banners(app: AppStateView | undefined, cfg: ConfigView | undefin
     }
   }
   if (cfg) {
-    if (!cfg.location.is_live) {
+    // 섞인 상태에서는 사이드카의 is_live가 항상 거짓(live != [base])이지만 "복사본" 확인 흐름이 아니라
+    // 적용 자체를 막는 상황이므로, 복사본 배너 대신 위의 섞인 상태 배너로만 알립니다.
+    if (!cfg.location.is_live && app?.live?.kind !== 'mixed') {
       out.push({
         id: 'copy',
         level: 'warn',
