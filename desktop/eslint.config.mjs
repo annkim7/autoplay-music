@@ -64,6 +64,12 @@ const GENERAL_SYNTAX = [
   { selector: `MemberExpression[object.name='process']${prop('property', '/^(binding|_linkedBinding|dlopen)$/')}`, message: LOADER_MSG },
 ]
 
+const NET_MSG = 'S22: renderer는 네트워크를 쓰지 않습니다. window.jazz(contextBridge) 함수만 쓰세요.'
+const RENDERER_NET_GLOBALS = ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource'].map((name) => ({ name, message: NET_MSG }))
+const RENDERER_NET_PROPS = ['window', 'globalThis', 'self', 'navigator'].flatMap((object) =>
+  ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'sendBeacon'].map((property) => ({ object, property, message: NET_MSG })),
+)
+
 export default defineConfig(
   { ignores: ['out/**', 'dist/**', 'node_modules/**', '.dev-home/**'] },
   js.configs.recommended,
@@ -90,6 +96,11 @@ export default defineConfig(
   {
     files: ['src/renderer/**/*.{ts,tsx}'],
     languageOptions: { globals: globals.browser },
+    rules: {
+      // 안전 규칙 S22: renderer는 네트워크를 쓰지 않고 window.jazz(contextBridge)만 씁니다(CSP connect-src 'none'과 이중).
+      'no-restricted-globals': ['error', ...RENDERER_NET_GLOBALS],
+      'no-restricted-properties': ['error', ...RENDERER_NET_PROPS],
+    },
   },
   {
     files: ['src/main/**/*.ts', 'src/preload/**/*.ts', 'test/**/*.ts', '*.{ts,mjs,mts}'],

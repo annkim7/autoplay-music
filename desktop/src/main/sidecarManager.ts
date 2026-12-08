@@ -137,6 +137,12 @@ export interface SidecarManagerOptions {
   readonly spawn?: SpawnFn
   readonly clock?: Clock
   readonly handshakeTimeoutMs?: number
+  /**
+   * 핸드셰이크 검증 뒤 `ready` 전에 하는 확인(M3: `GET /api/ping`의 base 비교, ADR-0001 5절).
+   * 'mismatch'면 base-mismatch로 중지(재시작 없음), 'unreachable'이면 실패 1회로 세고 백오프 재시작.
+   * 확인이 끝날 때까지 상태는 `starting`이라 `connection`·`beginRequest()`를 쓸 수 없습니다.
+   */
+  readonly verifyReady?: (conn: SidecarConnection) => Promise<'ok' | 'mismatch' | 'unreachable'>
   /** 로그 출력. 넘기는 문자열에는 토큰이 없습니다(S21) */
   readonly log?: (line: string) => void
 }
@@ -443,16 +449,35 @@ export class SidecarManager {
       if (isObj(parsed) && typeof parsed['token'] === 'string' && parsed['token'].length >= 8) run.token = parsed['token']
       const hs = validateHandshake(parsed)
       this.#checkHandshake(run, hs)
-      this.#conn = new SidecarConnection(hs.port, hs.token, hs.base, hs.pid, hs.location)
-      this.#readyAt = this.#clock.now()
+      const conn = new SidecarConnection(hs.port, hs.token, hs.base, hs.pid, hs.location)
       this.#flushPreReady(run)
-      this.#setStatus({ state: 'ready' })
-      this.#log(`sidecar: 준비됨 (mode=${this.#opts.launch.mode}, pid=${hs.pid})`)
+      const verify = this.#opts.verifyReady
+      if (!verify) {
+        this.#becomeReady(run, conn)
+        return
+      }
+      const settle = (r: 'ok' | 'mismatch' | 'unreachable'): void => {
+        if (this.#run !== run || run.ending || !isAlive(run.child)) return
+        if (r === 'ok') this.#becomeReady(run, conn)
+        else if (r === 'mismatch') this.#rejectRun(run, 'base-mismatch', 'GET /api/ping의 base가 핸드셰이크 base와 다릅니다')
+        else {
+          this.#log('sidecar: 핸드셰이크 뒤 GET /api/ping에 응답이 없습니다')
+          this.#terminate(run, 'restart')
+        }
+      }
+      verify(conn).then(settle, () => settle('unreachable'))
     } catch (e) {
       this.#flushPreReady(run)
       if (e instanceof HandshakeError) this.#rejectRun(run, e.reason, e.message)
       else this.#rejectRun(run, 'handshake-invalid', '핸드셰이크 검증 중 오류')
     }
+  }
+
+  #becomeReady(run: Run, conn: SidecarConnection): void {
+    this.#conn = conn
+    this.#readyAt = this.#clock.now()
+    this.#setStatus({ state: 'ready' })
+    this.#log(`sidecar: 준비됨 (mode=${this.#opts.launch.mode}, pid=${run.child.pid ?? '?'})`)
   }
 
   #checkHandshake(run: Run, hs: Handshake): void {

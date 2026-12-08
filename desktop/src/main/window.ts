@@ -60,32 +60,36 @@ export function hardenWebContents(
 /** 응답 헤더에 CSP를 붙인 새 헤더 객체를 돌려줍니다(기존 CSP 헤더는 대소문자 무관하게 교체). */
 export function withCspHeader(
   headers: Record<string, string[]> | undefined,
+  csp: string = RENDERER_CSP,
 ): Record<string, string[]> {
   const out: Record<string, string[]> = {}
   for (const [k, v] of Object.entries(headers ?? {})) {
     if (k.toLowerCase() !== 'content-security-policy') out[k] = v
   }
-  out['Content-Security-Policy'] = [RENDERER_CSP]
+  out['Content-Security-Policy'] = [csp]
   return out
 }
 
 /**
  * 세션 단위 보안 설정.
  * - 모든 권한 요청(알림, 마이크, 위치 등)과 권한 확인을 거부.
- * - `cspHeader`가 true면 응답 헤더에도 CSP를 붙입니다. 개발 서버(HMR)는 inline 프리앰블과
- *   웹소켓을 쓰므로 개발 실행에서는 끕니다. 빌드된 renderer에는 meta 태그 CSP가 항상 들어갑니다.
+ * - `csp`를 주면 응답 헤더에 그 CSP를 붙입니다.
+ *   - 빌드 실행: ADR 원문(`RENDERER_CSP`). meta 태그 CSP가 주 경로이고 헤더는 보조입니다.
+ *   - 개발 서버: `devRendererCsp(url)`(HMR용 완화, M3). 개발 서버 index.html에는 meta 태그가 없으므로 이것이 유일한 CSP입니다.
+ *   어느 쪽을 쓸지는 `cspFor(devServerUrl)`이 정합니다(src/shared/csp.ts).
  */
 export function hardenSession(
   ses: Pick<Session, 'setPermissionRequestHandler' | 'setPermissionCheckHandler' | 'webRequest'>,
-  opts: { cspHeader: boolean },
+  opts: { csp?: string },
 ): void {
   ses.setPermissionRequestHandler((_wc, _permission, callback) => {
     callback(false)
   })
   ses.setPermissionCheckHandler(() => false)
-  if (opts.cspHeader) {
+  const csp = opts.csp
+  if (csp) {
     ses.webRequest.onHeadersReceived((details, callback) => {
-      callback({ responseHeaders: withCspHeader(details.responseHeaders) })
+      callback({ responseHeaders: withCspHeader(details.responseHeaders, csp) })
     })
   }
 }
