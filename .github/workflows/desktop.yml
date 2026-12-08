@@ -58,6 +58,14 @@ jobs:
             exit 1
           fi
 
+      # M2a: 사이드카 unittest (안전 규칙 S10·S11·S13·S19②). 가짜 명령 폴더를 PATH 맨 앞에 둡니다(S4).
+      # 테스트는 사이드카마다 env를 처음부터 만들어 넘기므로 이 PATH는 이중 안전장치입니다.
+      - name: sidecar-unittest
+        working-directory: ${{ github.workspace }}
+        run: |
+          export PATH="$GITHUB_WORKSPACE/desktop/dev/fakebin:$PATH"
+          python3 -m unittest -v desktop/python/tests/test_sidecar.py
+
       - uses: actions/setup-node@v7
         with:
           node-version-file: desktop/.nvmrc

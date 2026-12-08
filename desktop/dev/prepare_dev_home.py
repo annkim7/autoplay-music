@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""sandbox 대상 폴더 desktop/.dev-home/scripts 준비 (안전 규칙 S13, ADR-0002 1절).
+
+실행 (저장소 어디서든):
+  /usr/bin/python3 desktop/dev/prepare_dev_home.py            # 코드 파일 새로 복사, 예제 데이터는 없을 때만
+  /usr/bin/python3 desktop/dev/prepare_dev_home.py --reset-data  # 예제 alarms.json으로 덮어씀
+
+- worktree의 jazz.sh·jazz_settings.py·jazz_settings.html을 **복사**합니다. 심볼릭 링크는 쓰지 않습니다.
+  jazz_settings.BASE = Path(__file__).resolve().parent라서, 링크면 worktree가 BASE가 되고
+  worktree에 alarms.json·state/가 생깁니다.
+- 대상에 이미 링크가 있으면 링크를 지우고 실제 파일로 바꿉니다(링크를 따라가 원본을 덮어쓰지 않게).
+- 실제 홈이나 실제 ~/scripts를 대상으로 하면 거부합니다. 실제 ~/scripts는 경로 문자열로만 비교합니다.
+- .dev-home은 gitignore 대상입니다(desktop/.gitignore).
+- 표준 라이브러리만 씁니다(/usr/bin/python3 3.9).
+"""
+import json
+import os
+import pwd
+import shutil
+import sys
+from pathlib import Path
+
+CODE_FILES = ("jazz.sh", "jazz_settings.py", "jazz_settings.html")
+DESKTOP = Path(__file__).resolve().parent.parent
+REPO = DESKTOP.parent
+DEFAULT_DEV_HOME = DESKTOP / ".dev-home"
+
+# 예제 데이터: jazz_settings.validate()를 통과하는 값. sandbox에서 적용해도 fakebin 기록만 남습니다.
+EXAMPLE_DATA = {
+    "wake_lead_min": 5,
+    "alarms": [
+        {"id": "morning", "name": "아침 재즈", "enabled": True, "start": "08:00", "end": "09:00",
+         "days": "MTWRFSU", "query": "morning jazz playlist", "volume": "30", "wake": True},
+        {"id": "sleep", "name": "수면 재즈", "enabled": True, "start": "22:00", "end": "23:00",
+         "days": "MTWRFSU", "query": "sleep jazz playlist", "volume": "15", "wake": False},
+    ],
+}
+
+
+class UnsafeTarget(Exception):
+    pass
+
+
+def _real(p):
+    return os.path.realpath(os.path.abspath(str(p)))
+
+
+def check_target(dev_home, real_home):
+    """대상이 실제 홈·실제 ~/scripts가 아니고, 링크가 아닌지."""
+    dev_home = Path(dev_home)
+    scripts = dev_home / "scripts"
+    real_home_rp = _real(real_home)
+    if _real(dev_home) == real_home_rp:
+        raise UnsafeTarget("dev home이 실제 홈입니다")
+    if _real(scripts) in (os.path.join(real_home_rp, "scripts"), os.path.join(os.path.abspath(str(real_home)), "scripts")):
+        raise UnsafeTarget("대상이 실제 ~/scripts입니다")
+    for p in (dev_home, scripts):
+        if p.is_symlink():
+            raise UnsafeTarget("%s가 심볼릭 링크입니다 (S13)" % p)
+
+
+def prepare(repo=REPO, dev_home=DEFAULT_DEV_HOME, real_home=None, reset_data=False):
+    """dev_home/scripts를 만들고 코드 파일을 복사합니다. 만든 scripts 경로를 돌려줍니다."""
+    real_home = real_home if real_home is not None else pwd.getpwuid(os.getuid()).pw_dir
+    repo, dev_home = Path(repo), Path(dev_home)
+    check_target(dev_home, real_home)
+    scripts = dev_home / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    for name in CODE_FILES:
+        src, dst = repo / name, scripts / name
+        if not src.is_file():
+            raise FileNotFoundError(str(src))
+        if dst.is_symlink():
+            dst.unlink()                      # 링크를 따라가 원본을 덮어쓰지 않도록 먼저 지움
+        tmp = dst.with_name(dst.name + ".tmp")
+        shutil.copyfile(str(src), str(tmp))
+        shutil.copymode(str(src), str(tmp))
+        os.replace(str(tmp), str(dst))
+    data = scripts / "alarms.json"
+    if data.is_symlink():
+        data.unlink()
+    if reset_data or not data.exists():
+        data.write_text(json.dumps(EXAMPLE_DATA, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    # 확인: 대상 폴더에 링크가 하나도 없음 (S13)
+    links = [p.name for p in scripts.iterdir() if p.is_symlink()]
+    if links:
+        raise UnsafeTarget("대상에 심볼릭 링크가 남아 있습니다: %s" % ", ".join(links))
+    return scripts
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    unknown = [a for a in argv if a != "--reset-data"]
+    if unknown:
+        sys.stderr.write("usage: prepare_dev_home.py [--reset-data]\n")
+        return 2
+    try:
+        scripts = prepare(reset_data="--reset-data" in argv)
+    except (UnsafeTarget, FileNotFoundError) as e:
+        sys.stderr.write("prepare_dev_home: 거부: %s\n" % e)
+        return 1
+    print("sandbox 대상 폴더 준비 완료: %s" % scripts)
+    print("복사한 파일: %s" % ", ".join(CODE_FILES))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

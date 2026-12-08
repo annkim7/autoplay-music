@@ -15,7 +15,7 @@
 | # | 질문 | 상태 | 내용 | 결정일 | 다시 볼 시점 |
 |---|---|---|---|---|---|
 | **Q1** | Apple Developer Program(연 99달러) 구매 | **결정 (보류)** | 구매를 보류합니다. **v5.0은 같은 Mac에서 쓰는 데모용 ad-hoc 서명 빌드**입니다. 외부 심사자는 설치하지 않고 README의 스크린샷·GIF·데모 영상으로 확인합니다. 공증·자동 업데이트·외부 배포는 M9(선택)에서 다룹니다 | 2026-12-07 | M9 |
-| Q2 | Python을 앱에 번들할까 | 기본안(미결정) | 번들하지 않음. `/usr/bin/python3`(3.9.6 **[확인]**) 사용, 없으면 `xcode-select --install` 안내 | — | M2a |
+| **Q2** | Python을 앱에 번들할까 | **결정** | Python을 **번들하지 않습니다**. 앱은 시스템 Python **`/usr/bin/python3` 3.9.6 [확인]**을 사용합니다. 없으면 `xcode-select --install`을 안내합니다 | 2026-12-08 | — |
 | Q3 | pywebview 앱(`jazz_app.py`) 정리 시점 | 기본안(미결정) | v5.0에서는 README에 "구 방식"으로 표시만, 삭제 여부는 v5.1에서 판단 | — | M8 |
 | Q4 | 로그인 시 자동 실행, Tray 전용 모드 | 기본안(미결정) | 둘 다 설정으로 제공, 기본 꺼짐 | — | M5 |
 | Q5 | universal(x64 포함) 빌드 | 기본안(미결정) | arm64만 (사용 기기 arm64 **[확인]**) | — | M7 |
@@ -61,6 +61,12 @@
 - **Electron `utilityProcess`:** S7에서 막는 것을 유지합니다. 현재 쓰는 곳이 없습니다. 나중에 쓰게 되면 sandbox env가 빠지지 않도록 `src/main/proc.ts`에만 넣습니다.
 - **개발 서버 CSP:** M1에서는 넣지 않습니다. 확인은 `npm run build && npm run preview`로 합니다. 개발 서버 전용 완화 CSP는 **M3**에서 도입합니다(실제 renderer 의존성이 들어오는 시점).
 - **S4 시점:** [안전 규칙 S4](safety-rules.md)의 시점을 `M1(워크플로 grep·HOME 격리) · M2a(PATH 첫 항목 fakebin)`으로 나눴습니다. `desktop/dev/fakebin`이 M2a 산출물이기 때문입니다.
+
+### M2a 결정 (2026-12-08)
+
+- **옵션 B (10:10):** sandbox에서 `--base`는 sandbox HOME의 `$HOME/scripts`와 같고 심볼릭 링크가 아니어야 합니다. 자세한 내용은 [ADR-0002 §4](../adr/0002-data-dir-and-safety-rules.md#4-사이드카-안전장치-sandbox-서버를-띄우기-전)에 있습니다.
+- **추가 종료 20 조건 유지 (12:05):** `$HOME/scripts` 트리 안 심볼릭 링크, HOME이 실제 `~/scripts` 안, HOME이 실제 홈과 대소문자만 다름, sandbox에서 `--base`가 폴더 아님 → 모두 종료 20으로 유지합니다.
+- **Q2:** 위 표대로 결정. Python은 번들하지 않고 시스템 `/usr/bin/python3` 3.9.6을 씁니다.
 
 ## 마일스톤 (한 단계 = PR 하나)
 

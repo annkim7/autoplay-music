@@ -80,11 +80,21 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 
 [ADR-0001](0001-electron-python-communication.md)의 실행 순서 ②·⑤입니다. 하나라도 어긋나면 종료 20으로 끝나고 서버를 띄우지 않습니다.
 
-**import 전 (환경변수와 경로만으로 검사)**
+**import 전 (환경변수와 경로로 검사. 파일시스템은 sandbox HOME 쪽만 봄)**
 1. `shutil.which()`로 찾은 `launchctl`·`pmset`·`osascript`가 **모두** `--fakebin` 폴더 안에 있음
-2. `os.environ["HOME"]`이 실제 홈(`pwd.getpwuid(os.getuid()).pw_dir`)과 다름
-3. `--base`의 `resolve()` 값이 실제 `~/scripts`(실제 홈 기준)와 다름
+2. `os.environ["HOME"]`이 실제 홈(`pwd.getpwuid(os.getuid()).pw_dir`)과 다름 (stat 전 경로 문자열과 realpath로 두 번, **대소문자 무시**. realpath는 대소문자를 정규화하지 않아 `HOME=/Users/<대소문자만 다른 이름>`이 macOS 기본 볼륨에서 실제 홈을 가리키면서 통과할 수 있었음. `..` 구성요소가 있으면 거부). 또 HOME이 실제 `~/scripts`와 같거나 그 안이면 거부합니다. 먼저 stat 전에 경로 문자열로(대소문자 무시, 거부 쪽 비교라 fail-closed), 다음으로 HOME의 realpath로(링크를 거친 경우) 봅니다. 그래야 검사 3의 lstat·트리 검사가 실제 `~/scripts` 안을 보지 않습니다(옵션 B 리뷰 반영, 2026-12-08)
+3. **`--base`가 sandbox HOME의 `$HOME/scripts`와 같고 심볼릭 링크가 아님** (옵션 B, 남경 님 결정 2026-12-08. 리뷰 #1·#3을 닫음)
+   - 순서: 검사 2가 통과했을 때만 봅니다 → 먼저 **문자열로만** `normpath(abspath(--base)) == normpath(abspath(HOME)) + "/scripts"`를 비교 → 같을 때만 sandbox HOME과 `$HOME/scripts`를 `lstat`해 링크·폴더 아님·없음이면 거부합니다.
+   - 끝의 `/`·`.`은 접혀서 통과합니다. `..` 구성요소는 거부합니다(`abspath`는 `..`를 문자열로 접지만 커널은 링크를 먼저 따라가므로 `$HOME/l/../scripts`가 `l`의 대상 쪽으로 갈 수 있음).
+   - **검사 3은 실제 `~/scripts`(실제 홈 아래)에 stat·lstat·realpath를 하지 않습니다.** (검사 2는 HOME 자체를 stat·realpath합니다. HOME은 main이 dev-home으로 만듭니다.) 문자열이 다르면 `--base`에 접근하지 않고 거부하고, 검사 2가 실패하면(이때 `$HOME/scripts`가 실제 `~/scripts`일 수 있음) 검사 3을 건너뜁니다. 같은 이유로 sandbox에서는 ① 인자 검사도 `--base`가 폴더인지 보지 않습니다(없으면 검사 3이 종료 20).
+   - **sandbox HOME 위쪽 조상 경로의 링크는 검사하지 않습니다.** macOS의 `/var`→`/private/var`, `/tmp`→`/private/tmp` 때문에 정상 임시 폴더까지 막히기 때문입니다. 그래도 안전한 이유: `$HOME/scripts`의 realpath가 실제 `~/scripts`가 되려면 ① realpath(HOME)이 실제 홈이거나(검사 2가 막음) ② HOME 자체나 `$HOME/scripts`가 링크여야(`lstat`이 막음) 합니다.
+   - 대소문자: 정확히 같은 문자열만 통과합니다(fail-closed). macOS 기본 볼륨에서는 `$HOME/Scripts`도 같은 폴더지만 거부됩니다. M2b `SidecarManager`는 HOME과 `--base`를 **같은 dev-home 문자열에서** 만들어야 합니다(3절 env 표).
+   - 폴더 lstat이 통과하면 **`$HOME/scripts` 아래 트리 전체에서 심볼릭 링크를 찾아** 하나라도 있으면 거부합니다(옵션 B 리뷰 #1). `jazz_settings.py`가 링크면 `BASE = Path(__file__).resolve().parent`가 대상 폴더가 되고, `alarms/`·`state/`·`X.tmp`가 링크면 쓰기(`atomic_write`의 `write_bytes`)가 대상 쪽으로 가기 때문입니다. 링크는 따라가지 않습니다(`os.walk` 대신 `scandir` + `follow_symlinks=False`). `jazz.sh`·`jazz_settings.py`는 링크를 만들지 않으므로(잠금은 폴더) 정상 사용 뒤에도 오탐이 없습니다.
+   - 열린 한계: 검사와 import 사이(및 그 뒤)에 트리를 링크로 바꾸는 TOCTOU는 막지 않습니다. import 직전 재검사는 창만 좁히므로 넣지 않았습니다(위협 모델은 "개발 중 실수", `.dev-home`은 main 소유). 하드 링크는 보지 않습니다.
+   - `--live`에는 적용하지 않습니다.
 4. `LOGNAME`과 `USER`가 모두 `jazzdev`
+
+**추가 종료 20 조건 유지 (남경 님 결정 2026-12-08 12:05):** 옵션 B 반영 과정에서 더한 종료 20 조건을 모두 그대로 둡니다. ① `$HOME/scripts` 트리 안 어디든 심볼릭 링크가 있으면 종료 20, ② HOME이 실제 `~/scripts`와 같거나 그 안이면 종료 20, ③ HOME이 실제 홈과 대소문자만 달라도 종료 20, ④ sandbox에서 `--base`가 폴더가 아니면 21이 아니라 종료 20.
 
 **import 후 재확인**
 5. `j.AGENTS`가 sandbox HOME 아래에 있음
