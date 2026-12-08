@@ -53,7 +53,8 @@ Electron 앱은 이 로직을 **다시 짜지 않고 그대로 써야** 합니�
 - `live` 모드에서는 ②⑤를 건너뜁니다. 대신 main이 `app.isPackaged`일 때만 `--live`로 실행합니다(`live-readonly`는 개발 빌드에서도 가능, [ADR-0002](0002-data-dir-and-safety-rules.md)).
 - `live`에서는 사이드카가 `--base`의 위치를 판정하지 않습니다. 대신 main이 핸드셰이크의 `location`을 자기 판정(`liveLocation.ts`)과 비교합니다.
   - 두 `base`를 모두 realpath로 맞춘 뒤(`:439`가 `resolve()` 값을 돌려줌) 비교해, 다르면 main의 버그로 보고 사이드카를 멈춥니다.
-  - `is_live`가 거짓이면(설치본 이동, 섞인 상태) 복사본 배너를 띄우고, 적용은 409 → 네이티브 확인 흐름으로만 진행합니다(아래 "기각한 대안"의 종료 22).
+  - `is_live`가 거짓이면(설치본 이동) 복사본 배너를 띄우고, 적용은 409 → 네이티브 확인 흐름으로만 진행합니다(아래 "기각한 대안"의 종료 22).
+  - **섞인 상태**(알람이 여러 폴더를 가리킴)는 복사본 확인 흐름이 아니라 **읽기 전용 사이드카**로 다룹니다(2026-12-08 결정, M3). main이 `--live --readonly --base <기준 폴더>`로 띄워 모든 POST를 403으로 거부하고, `live`를 골랐어도 모드를 `live-readonly`로 낮춰 main 프록시도 모든 POST를 거부하며 적용을 막습니다. 이유는 화면 배너에 표시합니다. 이때 사이드카의 `is_live`는 항상 거짓이지만 복사본 배너 대신 섞인 상태 배너만 보여 줍니다.
 - `ReadOnlyH`는 모듈 상태를 바꾸지 않는 **새 클래스**라 4절의 "유일한 예외"에 들어가지 않습니다. GET은 그대로 처리합니다.
 
 ### 3. 종료 코드
@@ -82,7 +83,7 @@ Electron 앱은 이 로직을 **다시 짜지 않고 그대로 써야** 합니�
 | 상황 | 동작 |
 |---|---|
 | 띄우기 | `/usr/bin/python3 -I -B <resources>/python/sidecar.py <모드 인자> --base <대상>`. `-I`는 사용자 site와 `PYTHON*` 환경변수를 무시하고, `-B`는 `__pycache__`를 만들지 않습니다(`~/scripts/__pycache__`가 이미 있음 **[확인]**). 실행은 반드시 `spawnChild()`를 거치고 env는 모드별로 명시합니다([ADR-0002](0002-data-dir-and-safety-rules.md)). |
-| 핸드셰이크 | 10초 안에 JSON 한 줄이 없으면 실패. 받은 뒤 `GET /api/ping`의 `base`(`:439`)가 대상 폴더와 같은지 확인 |
+| 핸드셰이크 | 10초 안에 JSON 한 줄이 없으면 실패. 받은 뒤 `GET /api/ping`의 `base`(`:439`)가 대상 폴더와 같은지 확인하고, **같을 때만 `ready`**입니다(M3의 `verifyReady`). 확인 전에는 연결 정보를 쓰거나 요청을 시작할 수 없고, 다르면 `base-mismatch`로 중지, 응답이 없으면 백오프합니다. |
 | 재사용 | **하지 않습니다.** 8765에 브라우저 방식 서버가 떠 있으면 감지만 하고 "다른 설정 화면이 열려 있습니다 — 동시에 적용하지 마세요" 배너를 띄웁니다. 서버 재사용은 v4.0 pywebview에서 "첫 창을 닫으면 두 번째 창의 서버도 꺼지는" 소유권 문제를 만들었습니다(README `:85-88`). |
 | 헬스체크 | 15초마다 `GET /api/ping`. GET은 LOCK 밖이라(`:433-440`) 적용 중에도 응답합니다. ping 실패 = "죽음", POST 진행 중 = "바쁨"으로 구분 |
 | 비정상 종료 | 백오프 1→2→4→8→30초. 5분 안에 5번 실패하면 멈추고 Tray에 "설정 서버 중지됨 · 다시 시도" 표시. 종료 코드 10·20·21은 재시작하지 않음 |
@@ -94,10 +95,12 @@ Electron 앱은 이 로직을 **다시 짜지 않고 그대로 써야** 합니�
 ### 6. 토큰과 renderer 경계
 
 - 토큰은 **main 프로세스 메모리에만** 둡니다. 핸드셰이크 줄은 로그에 남기지 않습니다.
-- renderer는 Python에 직접 연결하지 않습니다. `preload`가 `contextBridge`로 정해진 함수만 노출합니다: `jazz.getConfig()`, `getStatus()`, `save(d)`, `apply(d)`, `testPlay(a)`, `testStop()`, `onTrayState(cb)`.
+- renderer는 Python에 직접 연결하지 않습니다. `preload`가 `contextBridge`로 정해진 함수만 노출합니다.
+  - **M3(읽기 전용):** `getVersion()`, `getConfig()`, `getStatus()`, `getAppState()`, `onAppState(cb)`. `getAppState`·`onAppState`는 모드·사이드카 상태·live 판정·적용 중 사망 같은 배너 재료를 위해 M3에서 추가했습니다(토큰·포트·pid는 담지 않음). 쓰기 IPC는 아직 없습니다.
+  - **M4 이후(쓰기):** `save(d)`, `apply(d)`, `testPlay(a)`, `testStop()`, `onTrayState(cb)`.
 - main의 IPC 핸들러
   - `event.senderFrame.url`이 앱 자체 페이지인지 확인
-  - payload를 zod로 검증
+  - payload를 검증. M3의 응답 검증은 손으로 쓴 함수이며, zod 도입 여부는 M4(쓰기 payload 검증)에서 정합니다.
   - payload의 `confirm_copy` 키는 **지움**. 복사본 적용 확인은 main의 네이티브 대화상자만 할 수 있습니다([ADR-0002](0002-data-dir-and-safety-rules.md)).
 - BrowserWindow: `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, `webSecurity: true`. `will-navigate`·`setWindowOpenHandler`·권한 요청은 모두 거부.
 - CSP: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data:` — renderer는 네트워크를 쓰지 않습니다.

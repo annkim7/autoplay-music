@@ -36,7 +36,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 | # | 규칙 | 검증 방법 | 테스트 이름 후보 | 시점 |
 |---|---|---|---|---|
 | **S15** | renderer가 보낸 payload의 `confirm_copy`는 main이 **항상 제거**한다. 409를 받으면 main의 **네이티브 대화상자**(`dialog.showMessageBox`)에서 base·live 경로를 확인받은 뒤에만 main이 `confirm_copy`를 붙여 다시 보낸다 | 단위 테스트 + sandbox E2E(PR 필수 스모크): 복사본 base → 409 → 취소 → `calls.log`의 launchctl 0줄 | `apiProxy.test.ts › strips confirm_copy from renderer`, `› adds confirm_copy only after native confirm`, E2E `smoke: 409 cancel changes nothing` | M3 · M4 |
-| **S16** | live 위치가 여러 폴더("섞인 상태")면 적용을 막는다. `live`에서 핸드셰이크의 `location.base`가 main의 판정과 다르면 사이드카를 멈춘다. `is_live`가 거짓이면 복사본 배너를 띄우고 409 → 네이티브 확인 흐름만 허용한다(사이드카 종료 22는 두지 않음, ADR-0001) | plist 파싱 단위 테스트 + 핸드셰이크 검증 단위 테스트 | `liveLocation.test.ts › mixed dirs block apply`, `sidecarManager.test.ts › live handshake base mismatch stops sidecar` | M2b · M3 |
+| **S16** | live 위치가 여러 폴더("섞인 상태")면 적용을 막는다. `live`에서 핸드셰이크의 `location.base`가 main의 판정과 다르면 사이드카를 멈춘다. `is_live`가 거짓이면 복사본 배너를 띄우고 409 → 네이티브 확인 흐름만 허용한다(사이드카 종료 22는 두지 않음, ADR-0001). 섞인 상태는 사이드카를 `--readonly`로 띄우고 main 프록시도 `live-readonly`로 낮춰 모든 POST를 막으며 이유를 배너로 보여 준다(2026-12-08) | plist 파싱 단위 테스트 + 핸드셰이크 검증 단위 테스트 | `liveLocation.test.ts › mixed dirs block apply`, `sidecarManager.test.ts › live handshake base mismatch stops sidecar` | M2b · M3 |
 | **S17** | 적용 전, 사라지는 예약이 있으면 네이티브 확인을 받는다 | sandbox E2E: 알람 삭제 후 적용 → 경고 → 취소 → launchctl 0줄 | E2E `delete warning cancel` | M4 |
 | **S18** | 적용 전 자동 백업(`~/Library/Application Support/Autoplay Jazz/backups/<시각>/`, 20개 보관). **백업 루트는 모드를 따른다**: 패키징 전에는 `app.setPath('userData', …)`로 `.dev-home` 아래로 분리해, sandbox 백업이 실제 백업 폴더에 섞이지 않게 한다. 복구는 안내만 하고 앱이 `launchctl`을 직접 실행하지 않는다 | 백업 폴더 생성·보관 개수·루트 경로 단위 테스트 | `backup.test.ts › creates snapshot before apply`, `› keeps 20`, `› sandbox backups stay under dev-home` | M4 |
 | **S19** | `live-readonly`에서는 세 겹으로 막는다: ① main 프록시가 `save`·`apply`·`test`·`stop`을 **모두 거부**, ② 사이드카 `--readonly`가 모든 POST를 403으로 거부(`ReadOnlyH`), ③ `spawnChild`가 `jazz.sh` 실행을 **거부**(Tray 재생·정지 비활성). ③의 이름 비교는 **대소문자를 무시**한다(macOS 기본 볼륨은 대소문자를 구분하지 않으므로 `Jazz.sh`·`JAZZ.SH`도 같은 파일). 실제 HOME·PATH라 정지만 해도 실제 `state/`·`jazz.log`·Brave 탭이 바뀌기 때문. 참고: GET `/api/config`도 깨진 `alarms.json`의 이름을 바꿀 수 있음(기존 동작, ADR-0002 "감수할 점") | 단위 테스트 + unittest + 메뉴 템플릿 스냅샷 | `apiProxy.test.ts › live-readonly rejects all POST`, `test_sidecar.py › test_readonly_rejects_post`, `proc.test.ts › live-readonly refuses jazz.sh`, `tray.test.ts › play/stop disabled in live-readonly` | M2a · M3 · M5 |
@@ -47,7 +47,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 | # | 규칙 | 검증 방법 | 테스트 이름 후보 | 시점 |
 |---|---|---|---|---|
 | **S21** | 사이드카 토큰은 main 메모리에만. 핸드셰이크 줄과 토큰을 로그에 남기지 않는다 | 로그 캡처 후 토큰 문자열 검색 0건 | `sidecar.test.ts › token never logged` | M2b |
-| **S22** | renderer 번들에 토큰·`X-Token`·Python 포트 접속 코드가 없다. renderer는 `contextBridge` 함수만 쓴다 | 빌드 후 `rg -n -F -e X-Token -e 127.0.0.1 out/renderer` 0건 | `bundle.test.ts › renderer has no token plumbing` | M3 |
+| **S22** | renderer 번들에 토큰·`X-Token`·Python 포트 접속 코드가 없다. renderer는 `contextBridge` 함수만 쓴다 | 테스트가 임시 폴더에 직접 빌드한 renderer·preload에서 `X-Token`·`127.0.0.1`·`authHeaders` 0건(CI가 테스트를 빌드보다 먼저 돌림) | `bundle.test.ts › renderer has no token plumbing` | M3 |
 | **S23** | BrowserWindow 보안 기본값(`contextIsolation`, `sandbox`, `nodeIntegration: false`, 내비게이션·새 창·권한 요청 거부, CSP `connect-src 'none'`), Fuses 설정 | 설정 스냅샷 테스트, E2E에서 CSP 위반 0건 | `window.test.ts › secure defaults`, E2E `no CSP violations` | M1 |
 
 ## E. Tray
@@ -68,6 +68,8 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 | 2026-12-07 | S1, S4 | AI의 읽기 전용 `launchctl list`·`print` 허용. 쓰기·bootout·load는 금지. S4는 테스트 러너 금지 범위를 명확히 함 | #28 |
 | 2026-12-07 | S4 | 시점을 `M1(워크플로 grep·HOME 격리) · M2a(PATH 첫 항목 fakebin)`으로 나눔 | #29 |
 | 2026-12-08 | S10 | 조건을 옵션 B로 갱신: sandbox `--base`=`$HOME/scripts`·트리 안에 링크 없음, HOME이 실제 홈이나 실제 `~/scripts` 안이 아님(대소문자 무시) | #30 |
+| 2026-12-08 | S16 | 섞인 상태는 사이드카를 `--readonly`로 띄우고 main 프록시도 `live-readonly`로 낮춰 모든 POST를 막고 배너로 이유 표시(적용 차단은 그대로). 이전: 사이드카를 띄우지 않음 | #36 |
+| 2026-12-08 | S22 | 검증 방법을 "빌드 후 rg"에서 "테스트가 임시 폴더에 직접 빌드한 결과 검사"로 정정(테스트 이름·시점은 그대로) | #36 |
 
 ---
 
