@@ -17,8 +17,45 @@
  *
  * src/main의 다른 파일은 fs 쓰기 API를 import하지 않습니다(`test/fsGuard.test.ts`가 소스를 검사).
  */
-import { lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  ftruncateSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs'
 import { posix } from 'node:path'
+
+function exists(p: string): boolean {
+  try {
+    lstatSync(p)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function unlinkQuiet(p: string): void {
+  try {
+    unlinkSync(p)
+  } catch {
+    // 지우지 못해도 원래 오류를 던짐
+  }
+}
+
+/** 권한 값은 0~0o777만(setuid·setgid·sticky 같은 특수 비트는 받지 않음) */
+function checkMode(mode: number): number {
+  if (!Number.isInteger(mode) || mode < 0 || mode > 0o777) throw new Error('fsGuard: 권한 값은 0~0o777이어야 합니다')
+  return mode
+}
 
 /** 존재하는 가장 가까운 조상까지 realpath로 풀고 나머지는 문자열로 붙입니다(Python `resolve(strict=False)`와 비슷). */
 export function realpathNearest(p: string, realpath: (p: string) => string = realpathSync): string {
@@ -72,9 +109,15 @@ export function allowedWriteRoots(input: AllowedRootsInput): string[] {
 export class FsGuard {
   readonly #roots: readonly string[]
   readonly #realpath: (p: string) => string
+  readonly #fchmod: (fd: number, mode: number) => void
 
-  constructor(roots: readonly string[], opts: { realpath?: (p: string) => string } = {}) {
+  /**
+   * @param opts.fchmod 테스트 전용 주입(권한 적용 실패 흉내). 기본은 `fs.fchmodSync`. 경로가 아니라 이미 `O_NOFOLLOW`로
+   *   연 fd를 받으므로 주입해도 링크·허용 루트 검사를 건너뛸 수 없습니다.
+   */
+  constructor(roots: readonly string[], opts: { realpath?: (p: string) => string; fchmod?: (fd: number, mode: number) => void } = {}) {
     this.#realpath = opts.realpath ?? realpathSync
+    this.#fchmod = opts.fchmod ?? fchmodSync
     this.#roots = roots.map((r) => {
       if (!posix.isAbsolute(r) || hasDotDot(r)) throw new Error('fsGuard: 허용 루트는 ..가 없는 절대경로여야 합니다')
       const rr = realpathNearest(r, this.#realpath)
@@ -107,14 +150,91 @@ export class FsGuard {
     return resolved
   }
 
-  writeFile(p: string, data: string | Uint8Array): void {
+  /**
+   * 파일 쓰기. `mode`를 주면(M4 백업: 0600) **만들 때 mode + 명시적 fchmod** 두 번 적용합니다.
+   * 만들 때 mode는 umask에 깎이고(더 엄격해질 뿐 느슨해지지 않지만, 이미 있던 파일에는 적용되지 않음), 명시적 chmod는
+   * umask와 기존 권한에 상관없이 정확히 그 값으로 맞춥니다. `O_NOFOLLOW`로 열어 마지막 구성요소가 링크면(검사 뒤에
+   * 바뀌었더라도) 실패합니다.
+   * 순서(리뷰 3): `O_TRUNC` 없이 열고 → **fchmod 먼저** → `ftruncate(0)` → 쓰기. 이미 0644로 있던 파일을 덮어쓸 때도
+   * 새 내용은 권한을 좁힌 뒤에만 들어갑니다. 권한 적용이 실패하면 이번에 새로 만든 파일만 지웁니다(있던 파일은 그대로).
+   * `mode`가 없으면 예전 그대로(`writeFileSync`, 기본 권한).
+   */
+  writeFile(p: string, data: string | Uint8Array, opts: { mode?: number } = {}): void {
     const r = this.check(p)
-    writeFileSync(r, data)
+    if (opts.mode === undefined) {
+      writeFileSync(r, data)
+      return
+    }
+    const mode = checkMode(opts.mode)
+    const existed = exists(r)
+    const fd = openSync(r, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, mode)
+    try {
+      try {
+        this.#fchmod(fd, mode)
+      } catch (e) {
+        if (!existed) unlinkQuiet(r)
+        throw e
+      }
+      ftruncateSync(fd, 0)
+      const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : data
+      let off = 0
+      while (off < buf.length) off += writeSync(fd, buf, off, buf.length - off)
+    } finally {
+      closeSync(fd)
+    }
   }
 
-  mkdir(p: string): void {
+  /**
+   * 폴더 만들기. `mode`를 주면(M4 백업: 0700) **그 폴더 하나에만** 적용합니다: 없는 조상은 기본 권한으로 만들고
+   * (예: userData — 조상 권한은 건드리지 않음), 마지막 폴더는 mode로 만든 뒤 명시적 chmod. 이미 있던 폴더도 chmod로 맞춥니다.
+   * `mode`가 없으면 예전 그대로(재귀 생성, 기본 권한).
+   */
+  mkdir(p: string, opts: { mode?: number } = {}): void {
     const r = this.check(p)
-    mkdirSync(r, { recursive: true })
+    if (opts.mode === undefined) {
+      mkdirSync(r, { recursive: true })
+      return
+    }
+    const mode = checkMode(opts.mode)
+    mkdirSync(posix.dirname(r), { recursive: true })
+    let created = false
+    try {
+      mkdirSync(r, { mode })
+      created = true
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      // 이미 있으면 링크가 아닌 폴더여야 함(파일·링크의 권한을 대신 바꾸지 않게)
+      const st = lstatSync(r)
+      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error('fsGuard: 폴더 자리에 폴더가 아닌 것이 있습니다 (S20)', { cause: e })
+    }
+    try {
+      this.chmod(p, mode)
+    } catch (e) {
+      // 리뷰 1: 권한 적용이 실패하면 **방금 만든(빈) 폴더만** 지웁니다. 이미 있던 폴더는 지우지 않습니다.
+      if (created) {
+        try {
+          rmdirSync(r)
+        } catch {
+          // 지우지 못해도 원래 오류를 던짐
+        }
+      }
+      throw e
+    }
+  }
+
+  /**
+   * 권한 바꾸기(M4 백업). `check()`(허용 루트·`..`·마지막 링크 거부)를 거친 뒤 `O_NOFOLLOW`로 열어 `fchmod`하므로
+   * 링크를 따라가지 않습니다(검사와 사이에 링크로 바뀌어도 ELOOP로 실패). 파일·폴더 모두.
+   */
+  chmod(p: string, mode: number): void {
+    const r = this.check(p)
+    const m = checkMode(mode)
+    const fd = openSync(r, constants.O_RDONLY | constants.O_NOFOLLOW)
+    try {
+      this.#fchmod(fd, m)
+    } finally {
+      closeSync(fd)
+    }
   }
 
   /**

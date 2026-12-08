@@ -22,6 +22,15 @@ import { jazzShArgs, parsePlistXml } from './liveLocation'
 import type { PlistFile } from './liveLocation'
 
 export const BACKUP_KEEP = 20
+/**
+ * 권한(2026-12-08 결정): 백업 루트·백업 폴더·`launchagents/`는 0700, 그 안의 파일은 모두 0600.
+ * 홈 경로·계정 이름·plist 원문이 들어 있으므로 같은 Mac의 다른 계정이 읽지 못하게 합니다. 마스킹은 하지 않습니다
+ * (나중에 "내보내기" 기능을 만들 때 결정). 만들 때 mode + 명시적 chmod(FsGuard)로 umask와 상관없이 이 값이 됩니다.
+ * 루트의 **조상**(userData 등) 권한은 건드리지 않습니다. 이미 있는 이전 백업 폴더도 다시 바꾸지 않습니다(루트 0700이
+ * 다른 계정의 접근을 막음).
+ */
+export const BACKUP_DIR_MODE = 0o700
+export const BACKUP_FILE_MODE = 0o600
 /** `YYYYMMDD-HHMMSS-mmm` 또는 같은 밀리초에 겹치면 `-2`, `-3`… */
 export const BACKUP_NAME_RE = /^\d{8}-\d{6}-\d{3}(?:-\d{1,3})?$/
 
@@ -134,7 +143,8 @@ const README = (when: string): string =>
     '- launchagents.json: 위 plist 목록(파일 이름·라벨·담은 이유·크기)',
     '- meta.json   : 시각·모드·설치 위치·담은 항목',
     '',
-    '주의: plist와 설정에는 홈 폴더 경로·계정 이름·알람 검색어가 들어 있습니다. 다른 사람과 공유하지 마세요.',
+    '주의: plist와 설정에는 홈 폴더 경로·계정 이름·알람 검색어가 들어 있습니다(가리지 않은 원문). 다른 사람과 공유하지 마세요.',
+    '권한: 이 폴더와 launchagents/는 0700, 파일은 0600(이 계정만 읽기)입니다.',
     '',
     '되돌리는 방법 (안내만 합니다. 앱은 launchctl을 직접 실행하지 않습니다):',
     '1. 앱의 편집 화면에서 alarms.json의 알람 값대로 고칩니다.',
@@ -145,7 +155,7 @@ const README = (when: string): string =>
 
 export interface BackupStoreOptions {
   readonly root: string
-  readonly guard: Pick<FsGuard, 'mkdir' | 'writeFile' | 'removeTree'>
+  readonly guard: Pick<FsGuard, 'mkdir' | 'writeFile' | 'removeTree'> // mode 인자를 함께 넘김(FsGuard가 mode + chmod)
   readonly now?: () => Date
   readonly keep?: number
   readonly log?: (s: string) => void
@@ -206,29 +216,37 @@ export class BackupStore {
       name = `${base}-${i}`
     }
     const dir = posix.join(this.#root, name)
-    this.#guard.mkdir(this.#root)
-    this.#guard.mkdir(dir)
+    const file = { mode: BACKUP_FILE_MODE }
+    const folder = { mode: BACKUP_DIR_MODE }
+    // 루트: 없으면 0700으로 만들고(조상은 기본 권한, 건드리지 않음), 이미 있으면(옛 0755 등) 0700으로 낮춤.
+    // 실패하면 백업 실패(아직 만든 백업 폴더가 없으므로 정리할 것 없음).
+    this.#guard.mkdir(this.#root, folder)
+    let created = false
     try {
+      // mkdir 안의 권한 적용이 실패하면 FsGuard가 방금 만든 빈 폴더를 스스로 지우고 예외(리뷰 1) → 여기 created는 false로 남음
+      this.#guard.mkdir(dir, folder)
+      created = true
       const j = (v: unknown): string => `${JSON.stringify(v, null, 2)}\n`
-      this.#guard.writeFile(posix.join(dir, 'alarms.json'), j(restorable(s.config)))
-      this.#guard.writeFile(posix.join(dir, 'config.json'), j(s.config))
-      this.#guard.writeFile(posix.join(dir, 'status.json'), j({ pmset: s.status.pmset, agent: s.status.agent }))
-      this.#guard.writeFile(posix.join(dir, 'request.json'), j(s.next))
+      this.#guard.writeFile(posix.join(dir, 'alarms.json'), j(restorable(s.config)), file)
+      this.#guard.writeFile(posix.join(dir, 'config.json'), j(s.config), file)
+      this.#guard.writeFile(posix.join(dir, 'status.json'), j({ pmset: s.status.pmset, agent: s.status.agent }), file)
+      this.#guard.writeFile(posix.join(dir, 'request.json'), j(s.next), file)
       // pmset -g sched 출력(서버 /api/status의 pmset, 앞뒤 공백 제거·비어 있으면 "(예약 없음)")
-      this.#guard.writeFile(posix.join(dir, 'pmset-sched.txt'), `${s.status.pmset}\n`)
+      this.#guard.writeFile(posix.join(dir, 'pmset-sched.txt'), `${s.status.pmset}\n`, file)
       // jazz plist 원문 바이트 그대로 + 목록
       if (s.launchAgents) {
         const la = posix.join(dir, 'launchagents')
-        this.#guard.mkdir(la)
+        this.#guard.mkdir(la, folder)
         for (const p of s.launchAgents) {
           if (!PLIST_NAME_RE.test(p.file.name) || p.file.name === '..' || p.file.name.startsWith('.')) {
             throw new Error('plist 파일 이름이 올바르지 않아 백업하지 않았습니다')
           }
-          this.#guard.writeFile(posix.join(la, p.file.name), p.file.data)
+          this.#guard.writeFile(posix.join(la, p.file.name), p.file.data, file)
         }
         this.#guard.writeFile(
           posix.join(dir, 'launchagents.json'),
           j(s.launchAgents.map((p) => ({ file: p.file.name, ...(p.label === undefined ? {} : { label: p.label }), reason: p.reason, bytes: p.file.data.length }))),
+          file,
         )
       }
       this.#guard.writeFile(
@@ -243,13 +261,17 @@ export class BackupStore {
             pmset: { source: 'GET /api/status pmset (pmset -g sched)' },
           },
         }),
+        file,
       )
-      this.#guard.writeFile(posix.join(dir, 'README.txt'), README(at.toISOString()))
+      this.#guard.writeFile(posix.join(dir, 'README.txt'), README(at.toISOString()), file)
     } catch (e) {
-      try {
-        this.#guard.removeTree(dir)
-      } catch {
-        // 지우지 못해도 이름 규칙상 다음 정리 때 오래된 것으로 지워짐
+      // 쓰기·권한(chmod) 실패 모두 같은 정리 경로: 이번에 만든 폴더만 지우고 백업 실패(S18 fail-closed)
+      if (created) {
+        try {
+          this.#guard.removeTree(dir)
+        } catch {
+          // 지우지 못해도 이름 규칙상 다음 정리 때 오래된 것으로 지워짐
+        }
       }
       throw e
     }

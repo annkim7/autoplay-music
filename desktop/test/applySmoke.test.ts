@@ -152,10 +152,18 @@ describe('적용 스모크 (실제 sandbox 사이드카 · 임시 dev-home)', ()
       // ADR-0002 8절: 적용 전 jazz plist 원문(임시 dev-home의 것, 적용으로 덮어쓰이기 전 바이트)과 가짜 pmset 출력
       expect(readFileSync(join(dir ?? '', 'launchagents', `${P}morning.start.plist`)).equals(plistBefore)).toBe(true)
       expect(readFileSync(join(dir ?? '', 'pmset-sched.txt'), 'utf8')).toBe(`${pmsetBefore}\n`)
-      // 사이드카 토큰은 백업 어디에도 없음(S21·S22)
+      // 사이드카 토큰은 백업 어디에도 없음(S21·S22). 권한: 폴더 0700, 파일 0600(2026-12-08 결정)
+      expect(statSync(t.store.root).mode & 0o777).toBe(0o700)
+      expect(statSync(dir ?? '').mode & 0o777).toBe(0o700)
       for (const f of readdirSync(dir ?? '', { recursive: true }) as string[]) {
         const p = join(dir ?? '', f)
-        if (statSync(p).isFile()) expect(readFileSync(p, 'utf8'), f).not.toContain(token)
+        const st = statSync(p)
+        if (st.isFile()) {
+          expect(readFileSync(p, 'utf8'), f).not.toContain(token)
+          expect(st.mode & 0o777, f).toBe(0o600)
+        } else {
+          expect(st.mode & 0o777, f).toBe(0o700)
+        }
       }
       // 적용은 가짜 launchctl로 sandbox 라벨에만, plist는 임시 HOME 안에만
       const lines = launchctlLines(t.sb.fakeLog)

@@ -2,7 +2,7 @@
  * S18 적용 전 자동 백업. 모두 임시 폴더(os.tmpdir) 안에서만, 쓰기·지우기는 FsGuard로만.
  * 실제 ~/Library/Application Support·~/scripts는 만들거나 열지 않습니다.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, fchmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -264,11 +264,11 @@ describe('backup (S18)', () => {
     const root = backupRoot({ packaged: false, userData, devHome })
     let n = 0
     const flaky = {
-      mkdir: (p: string) => guard.mkdir(p),
+      mkdir: (p: string, o?: { mode?: number }) => guard.mkdir(p, o),
       removeTree: (p: string) => guard.removeTree(p),
-      writeFile: (p: string, d: string | Uint8Array) => {
+      writeFile: (p: string, d: string | Uint8Array, o?: { mode?: number }) => {
         if (++n === 3) throw new Error('디스크 가득 참')
-        guard.writeFile(p, d)
+        guard.writeFile(p, d, o)
       },
     }
     const store = new BackupStore({ root, guard: flaky })
@@ -301,6 +301,102 @@ describe('backup (S18)', () => {
     expect(existsSync(drop)).toBe(false)
     expect(existsSync(keep)).toBe(true)
     expect(existsSync(join(root, 'notes'))).toBe(true)
+  })
+
+  it('권한: umask 0에서도 루트·백업 폴더·launchagents/는 0700, 모든 파일 0600 / 옛 0755 루트는 0700으로 / 조상·이전 백업은 그대로', () => {
+    const { devHome, userData, guard } = devHomeSetup()
+    const root = backupRoot({ packaged: false, userData, devHome })
+    const old = process.umask(0o000)
+    try {
+      // 옛 루트(0755)와 그 안의 이전 백업 폴더(0755)가 이미 있음
+      mkdirSync(root, { mode: 0o755 })
+      mkdirSync(join(root, '20260101-000000-000'), { mode: 0o755 })
+      const ancestorMode = statSync(userData).mode & 0o777
+      const devHomeMode = statSync(devHome).mode & 0o777
+      const store = new BackupStore({ root, guard, now: () => new Date(2026, 11, 8, 21, 0, 0, 0) })
+      const plist = { name: 'com.jazzdev.jazz.a.start.plist', data: new TextEncoder().encode('<plist/>') }
+      const dir = store.create(snap({ launchAgents: [{ file: plist, label: 'com.jazzdev.jazz.a.start', reason: 'prefix' }] }))
+      const mode = (p: string): number => statSync(p).mode & 0o777
+      expect(mode(root)).toBe(0o700)
+      expect(mode(dir)).toBe(0o700)
+      expect(mode(join(dir, 'launchagents'))).toBe(0o700)
+      const files = [...(readdirSync(dir, { recursive: true }) as string[])].map((f) => join(dir, f)).filter((p) => statSync(p).isFile())
+      expect(files.map((p) => p.slice(dir.length + 1)).sort()).toStrictEqual([
+        'README.txt',
+        'alarms.json',
+        'config.json',
+        'launchagents.json',
+        'launchagents/com.jazzdev.jazz.a.start.plist',
+        'meta.json',
+        'pmset-sched.txt',
+        'request.json',
+        'status.json',
+      ])
+      for (const p of files) expect(mode(p), p).toBe(0o600)
+      // 조상(userData·dev-home) 권한은 그대로, 이전 백업 폴더도 다시 바꾸지 않음(루트 0700이 막음)
+      expect(mode(userData)).toBe(ancestorMode)
+      expect(mode(devHome)).toBe(devHomeMode)
+      expect(mode(join(root, '20260101-000000-000'))).toBe(0o755)
+      expect(readFileSync(join(dir, 'README.txt'), 'utf8')).toContain('0700')
+    } finally {
+      process.umask(old)
+    }
+  })
+
+  it('권한 바꾸기(chmod) 실패 → 만들던 폴더 정리 후 예외(S18 fail-closed), 루트 chmod 실패면 폴더도 만들지 않음', () => {
+    const { devHome, userData, guard } = devHomeSetup()
+    const root = backupRoot({ packaged: false, userData, devHome })
+    // 파일 0600 적용이 실패하는 경우(FsGuard.writeFile이 mode 적용 중 실패한 것과 같음)
+    const failingFileMode = {
+      mkdir: (p: string, o?: { mode?: number }) => guard.mkdir(p, o),
+      removeTree: (p: string) => guard.removeTree(p),
+      writeFile: (p: string, d: string | Uint8Array, o?: { mode?: number }) => {
+        if (p.endsWith('meta.json')) throw new Error('EPERM: chmod')
+        guard.writeFile(p, d, o)
+      },
+    }
+    const store = new BackupStore({ root, guard: failingFileMode })
+    expect(() => store.create(snap())).toThrow(/EPERM/)
+    expect(store.list()).toStrictEqual([])
+    expect(existsSync(root)).toBe(true) // 루트는 남음(다음 백업이 씀)
+    // 루트 0700 적용 실패: 백업 폴더를 만들기 전에 예외
+    let dirs = 0
+    const failingRoot = {
+      mkdir: (p: string, o?: { mode?: number }) => {
+        if (p === root) throw new Error('EPERM: chmod root')
+        dirs++
+        guard.mkdir(p, o)
+      },
+      removeTree: (p: string) => guard.removeTree(p),
+      writeFile: (p: string, d: string | Uint8Array, o?: { mode?: number }) => guard.writeFile(p, d, o),
+    }
+    expect(() => new BackupStore({ root, guard: failingRoot }).create(snap())).toThrow(/chmod root/)
+    expect(dirs).toBe(0)
+    expect(store.list()).toStrictEqual([])
+  })
+
+  it('실제 FsGuard에 fchmod 실패 주입: 백업 폴더 권한 실패·첫 파일 권한 실패 모두 루트 안에 아무것도 남지 않음 (리뷰 1)', () => {
+    const { devHome, userData } = devHomeSetup()
+    const root = backupRoot({ packaged: false, userData, devHome })
+    const roots = allowedWriteRoots({ packaged: false, userData, devHome, tmp: tmpdir() })
+    // n번째 fchmod에서 실패: 1 = 루트, 2 = 백업 폴더(mkdir 안), 3 = 첫 파일(alarms.json)
+    const failingAt = (n: number) => {
+      let calls = 0
+      return new FsGuard(roots, {
+        fchmod: (fd, mode) => {
+          if (++calls === n) throw new Error(`EPERM: fchmod #${n}`)
+          fchmodSync(fd, mode)
+        },
+      })
+    }
+    expect(() => new BackupStore({ root, guard: failingAt(2) }).create(snap())).toThrow(/#2/)
+    expect(readdirSync(root)).toStrictEqual([]) // mkdir이 방금 만든 빈 폴더를 스스로 지움
+    expect(() => new BackupStore({ root, guard: failingAt(3) }).create(snap())).toThrow(/#3/)
+    expect(readdirSync(root)).toStrictEqual([]) // create의 정리 경로(removeTree)
+    // 이전 백업은 건드리지 않음
+    const ok = new BackupStore({ root, guard: failingAt(0), now: () => new Date(2026, 0, 1) }).create(snap())
+    expect(() => new BackupStore({ root, guard: failingAt(2) }).create(snap())).toThrow(/#2/)
+    expect(readdirSync(root)).toStrictEqual([ok.slice(root.length + 1)])
   })
 
   it('backupName: 정렬 가능한 YYYYMMDD-HHMMSS-mmm', () => {
