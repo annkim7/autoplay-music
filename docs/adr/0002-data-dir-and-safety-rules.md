@@ -70,7 +70,7 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 
 | mode | 사이드카 인자 | env (이 값만 전달, `process.env` 상속 없음) |
 |---|---|---|
-| `sandbox` | `--sandbox --fakebin <f> --base <dev-home>/scripts` | `HOME=<dev-home>`, `PATH=<f>:/usr/bin:/bin`, `LOGNAME=jazzdev`, `USER=jazzdev`, `LANG` |
+| `sandbox` | `--sandbox --fakebin <f> --base <dev-home>/scripts` | `HOME=<dev-home>`, `PATH=<f>:/usr/bin:/bin`, `LOGNAME=jazzdev`, `USER=jazzdev`, `LANG`, 가짜 명령 기록 위치를 줄 때만 `JAZZ_FAKE_LOG`(선택, sandbox 전용, live 계열에서 주면 예외) |
 | `live-readonly` | `--live --readonly --base <live>` | 실제 `HOME`·`LOGNAME`·`USER`, `PATH=/usr/bin:/bin:/usr/sbin`, `LANG` |
 | `live` | `--live --base <live>` | `live-readonly`와 같음 |
 
