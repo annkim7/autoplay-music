@@ -25,7 +25,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 | **S7** | main이 띄우는 **모든** 자식 프로세스는 `src/main/proc.ts`의 `spawnChild(mode, cmd, args)`로만 실행. 다른 파일에서 `child_process`·`node:child_process` import 금지 | ESLint `no-restricted-imports` (위반 시 lint 실패). Vitest에서 `child_process`를 스파이로 감싸 호출 출처 확인 | `npm run lint`, `proc.test.ts › every spawn goes through spawnChild` | M1(lint) · M2b(test) |
 | **S8** | `spawnChild`는 `envFor(mode)`의 env만 명시적으로 넘기고 `process.env`를 물려주지 않는다. sandbox env = `HOME=<dev-home>`, `PATH=<fakebin>:/usr/bin:/bin`, `LOGNAME=USER=jazzdev`, `LANG` | 단위 테스트로 env 전체를 스냅샷 비교 | `proc.test.ts › envFor(sandbox) is exact`, `› does not inherit process.env` | M2b |
 | **S9** | `mode=sandbox`이면 `--sandbox`가 빠진 사이드카 실행을 **예외로 거부** | 단위 테스트 | `sidecarManager.test.ts › rejects spawn without --sandbox` | M2b |
-| **S10** | 사이드카는 import **전에** 안전장치(HOME≠실제 홈, 명령 3개가 fakebin 안, `--base`≠실제 `~/scripts`, `LOGNAME`·`USER`=`jazzdev`)를, import **후에** `j.AGENTS`·`j.PREFIX`를 검사. 하나라도 어긋나면 종료 20 | unittest: ADR-0002 위험 시나리오 표의 우회 시도 4종이 모두 종료 20, 서버 미기동 | `test_sidecar.py › TestTripwire.test_real_home_real_path` / `test_fake_home_real_path` / `test_real_home_fake_path` / `test_real_logname` / `test_prefix_recheck_after_import` | M2a |
+| **S10** | 사이드카는 import **전에** 안전장치(HOME≠실제 홈이고 HOME이 실제 `~/scripts` 안이 아님(대소문자 무시), 명령 3개가 fakebin 안, **옵션 B**: sandbox `--base`=`$HOME/scripts`이고 `$HOME/scripts` 트리 안에 심볼릭 링크 없음, `LOGNAME`·`USER`=`jazzdev`)를, import **후에** `j.AGENTS`·`j.PREFIX`를 검사. 하나라도 어긋나면 종료 20 | unittest: ADR-0002 위험 시나리오 표의 우회 시도 4종이 모두 종료 20, 서버 미기동 | `test_sidecar.py › TestTripwire.test_real_home_real_path` / `test_fake_home_real_path` / `test_real_home_fake_path` / `test_real_logname` / `test_prefix_recheck_after_import` / `test_symlinked_real_scripts_closed` / `test_other_install_dir_blocked_before_import` / `test_file_symlink_inside_base_blocked` / `test_inner_symlinks_rejected_without_following` / `test_home_inside_real_scripts_rejected` / `test_home_case_variant_of_real_home_rejected` | M2a |
 | **S11** | 모드 인자(`--sandbox`·`--live`)가 없으면 종료 21, 구버전 설치본이면 종료 10. 10·20·21은 재시작하지 않음 | unittest + Vitest | `test_sidecar.py › test_missing_mode_exits_21`, `› test_old_install_exits_10`, `sidecarManager.test.ts › no restart on exit 10/20/21` | M2a · M2b |
 | **S12** | 적용(POST)이 진행 중이면 사이드카 재시작·SIGTERM 금지. 앱 종료 시 **앱이 띄운 자식 pid만** 정리(stdin 닫기 → SIGTERM → 3초 → SIGKILL). 8765의 외부 서버는 건드리지 않음 | Vitest 통합: 가짜 `osascript`가 `sleep 30`인 동안 재시작 없음. 종료 후 `ps`로 고아 0 | `sidecarManager.test.ts › no restart while POST in flight`, `› no orphans after quit` | M2b |
 | **S13** | sandbox 대상 폴더(`desktop/.dev-home/scripts`)는 **복사본**. 심볼릭 링크 금지(`BASE`가 `resolve()`로 worktree가 됨). `.dev-home`은 gitignore | 준비 스크립트 테스트 | `devHome.test.ts › copies files, no symlinks` | M2a |
@@ -67,6 +67,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 |---|---|---|---|
 | 2026-12-07 | S1, S4 | AI의 읽기 전용 `launchctl list`·`print` 허용. 쓰기·bootout·load는 금지. S4는 테스트 러너 금지 범위를 명확히 함 | #28 |
 | 2026-12-07 | S4 | 시점을 `M1(워크플로 grep·HOME 격리) · M2a(PATH 첫 항목 fakebin)`으로 나눔 | #29 |
+| 2026-12-08 | S10 | 조건을 옵션 B로 갱신: sandbox `--base`=`$HOME/scripts`·트리 안에 링크 없음, HOME이 실제 홈이나 실제 `~/scripts` 안이 아님(대소문자 무시) | M2a PR |
 
 ---
 

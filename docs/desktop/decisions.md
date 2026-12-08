@@ -62,6 +62,12 @@
 - **개발 서버 CSP:** M1에서는 넣지 않습니다. 확인은 `npm run build && npm run preview`로 합니다. 개발 서버 전용 완화 CSP는 **M3**에서 도입합니다(실제 renderer 의존성이 들어오는 시점).
 - **S4 시점:** [안전 규칙 S4](safety-rules.md)의 시점을 `M1(워크플로 grep·HOME 격리) · M2a(PATH 첫 항목 fakebin)`으로 나눴습니다. `desktop/dev/fakebin`이 M2a 산출물이기 때문입니다.
 
+### M2a 결정 (2026-12-08)
+
+- **옵션 B (10:10):** sandbox에서 `--base`는 sandbox HOME의 `$HOME/scripts`와 같고 심볼릭 링크가 아니어야 합니다. 자세한 내용은 [ADR-0002 §4](../adr/0002-data-dir-and-safety-rules.md#4-사이드카-안전장치-sandbox-서버를-띄우기-전)에 있습니다.
+- **추가 종료 20 조건 유지 (12:05):** `$HOME/scripts` 트리 안 심볼릭 링크, HOME이 실제 `~/scripts` 안, HOME이 실제 홈과 대소문자만 다름, sandbox에서 `--base`가 폴더 아님 → 모두 종료 20으로 유지합니다.
+- **Q2:** 위 표대로 결정. Python은 번들하지 않고 시스템 `/usr/bin/python3` 3.9.6을 씁니다.
+
 ## 마일스톤 (한 단계 = PR 하나)
 
 #27 반론 댓글 3절의 갱신본입니다. M2는 리뷰 지적(🟡9)에 따라 M2a·M2b로 나눴습니다.

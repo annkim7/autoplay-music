@@ -94,6 +94,8 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
    - `--live`에는 적용하지 않습니다.
 4. `LOGNAME`과 `USER`가 모두 `jazzdev`
 
+**추가 종료 20 조건 유지 (남경 님 결정 2026-12-08 12:05):** 옵션 B 반영 과정에서 더한 종료 20 조건을 모두 그대로 둡니다. ① `$HOME/scripts` 트리 안 어디든 심볼릭 링크가 있으면 종료 20, ② HOME이 실제 `~/scripts`와 같거나 그 안이면 종료 20, ③ HOME이 실제 홈과 대소문자만 달라도 종료 20, ④ sandbox에서 `--base`가 폴더가 아니면 21이 아니라 종료 20.
+
 **import 후 재확인**
 5. `j.AGENTS`가 sandbox HOME 아래에 있음
 6. `j.PREFIX == "com.jazzdev.jazz."`
