@@ -84,6 +84,34 @@ describe('WriteFlow', () => {
     expect(posts).toStrictEqual([])
   })
 
+  it('S18 plist 원문 수집(LaunchAgents 읽기) 실패 → 백업·POST 없이 backup-failed (fail-closed)', async () => {
+    let backups = 0
+    const { flow, posts } = setup({
+      backup: () => (backups++, '/tmp/backups/x'),
+      readLaunchAgents: () => {
+        throw new Error('plist를 읽지 못했습니다: com.jazzdev.jazz.morning.start.plist (EACCES)')
+      },
+    })
+    const r = await flow.apply(EXAMPLE_DATA)
+    expect(r.ok === false && r.error).toMatchObject({ kind: 'backup-failed', message: expect.stringContaining('EACCES') as string })
+    expect(backups).toBe(0)
+    expect(posts).toStrictEqual([])
+  })
+
+  it('수집한 plist는 접두사·jazz.sh 규칙으로 골라 백업에 넘김', async () => {
+    const seen: unknown[] = []
+    const enc = (s: string) => new TextEncoder().encode(s)
+    const { flow } = setup({
+      backup: (s) => (seen.push(s.launchAgents?.map((p) => p.file.name)), '/tmp/backups/x'),
+      readLaunchAgents: () => [
+        { name: `${P}morning.start.plist`, data: enc(`<?xml version="1.0"?><plist version="1.0"><dict><key>Label</key><string>${P}morning.start</string></dict></plist>`) },
+        { name: 'com.example.other.plist', data: enc('<?xml version="1.0"?><plist version="1.0"><dict><key>Label</key><string>com.example.other</string></dict></plist>') },
+      ],
+    })
+    await flow.apply(EXAMPLE_DATA)
+    expect(seen).toStrictEqual([[`${P}morning.start.plist`]])
+  })
+
   it('현재 설정·예약 상태를 못 읽으면 적용하지 않음 (판정·백업 불가)', async () => {
     for (const which of ['config', 'status'] as const) {
       const { flow, log, posts } = setup({ getFails: which })

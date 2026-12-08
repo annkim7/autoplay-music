@@ -2,13 +2,14 @@
  * S18 적용 전 자동 백업. 모두 임시 폴더(os.tmpdir) 안에서만, 쓰기·지우기는 FsGuard로만.
  * 실제 ~/Library/Application Support·~/scripts는 만들거나 열지 않습니다.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BACKUP_KEEP, backupName, backupRoot, BackupStore } from '../src/main/backup'
+import { BACKUP_KEEP, backupName, backupRoot, BackupStore, selectJazzPlists } from '../src/main/backup'
 import type { BackupSnapshot } from '../src/main/backup'
 import { allowedWriteRoots, FsGuard } from '../src/main/fsGuard'
+import { readLaunchAgentsStrict } from '../src/main/liveLocation'
 import { WriteFlow } from '../src/main/writeFlow'
 import type { WriteProxy } from '../src/main/writeFlow'
 import type { ApiResult, ConfigView, PostView, StatusView } from '../src/shared/schema'
@@ -53,6 +54,16 @@ describe('backup (S18)', () => {
         return { ok: true, value: { httpStatus: 200, ok: true, messages: ['적용'], errors: [], partial: false, needs_confirm: false } satisfies PostView }
       },
     }
+    // 가짜 LaunchAgents(임시 폴더): 지금 이름 예약, jazz.sh를 실행하는 예전 라벨, 관계없는 plist
+    const agents = join(devHome, 'Library', 'LaunchAgents')
+    mkdirSync(agents, { recursive: true })
+    const plistOf = (label: string, args: string[]) =>
+      `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array>${args.map((a) => `<string>${a}</string>`).join('')}</array></dict></plist>\n`
+    const current = plistOf('com.jazzdev.jazz.morning.start', ['/bin/bash', '/sbx/scripts/jazz.sh', 'start', 'morning'])
+    const legacy = plistOf('com.user.jazz', ['/bin/bash', '/old/scripts/jazz.sh'])
+    writeFileSync(join(agents, 'com.jazzdev.jazz.morning.start.plist'), current)
+    writeFileSync(join(agents, 'com.user.jazz.plist'), legacy)
+    writeFileSync(join(agents, 'com.example.other.plist'), plistOf('com.example.other', ['/usr/bin/true']))
     const flow = new WriteFlow({
       proxy,
       mode: 'sandbox',
@@ -60,6 +71,7 @@ describe('backup (S18)', () => {
       confirmVanishing: async () => true,
       confirmCopy: async () => false,
       backup: (s) => (order.push('backup'), store.create(s)),
+      readLaunchAgents: () => readLaunchAgentsStrict(agents),
     })
     const r = await flow.apply({ ...EXAMPLE_DATA, confirm_copy: { base: '/x', live: ['/y'] } })
     expect(r.ok).toBe(true)
@@ -68,7 +80,27 @@ describe('backup (S18)', () => {
     const dir = r.ok ? r.value.backup : undefined
     expect(dir).toBe(join(userData, 'backups', seenAtApply[0] ?? ''))
     const files = readdirSync(dir ?? '').sort()
-    expect(files).toStrictEqual(['README.txt', 'alarms.json', 'config.json', 'meta.json', 'request.json', 'status.json'])
+    expect(files).toStrictEqual([
+      'README.txt',
+      'alarms.json',
+      'config.json',
+      'launchagents',
+      'launchagents.json',
+      'meta.json',
+      'pmset-sched.txt',
+      'request.json',
+      'status.json',
+    ])
+    // ADR-0002 8절: jazz plist 원문(지금 이름 + jazz.sh를 실행하는 예전 라벨), 관계없는 plist는 없음
+    expect(readdirSync(join(dir ?? '', 'launchagents')).sort()).toStrictEqual(['com.jazzdev.jazz.morning.start.plist', 'com.user.jazz.plist'])
+    expect(readFileSync(join(dir ?? '', 'launchagents', 'com.jazzdev.jazz.morning.start.plist'), 'utf8')).toBe(current)
+    expect(readFileSync(join(dir ?? '', 'launchagents', 'com.user.jazz.plist'), 'utf8')).toBe(legacy)
+    expect(JSON.parse(readFileSync(join(dir ?? '', 'launchagents.json'), 'utf8'))).toStrictEqual([
+      { file: 'com.jazzdev.jazz.morning.start.plist', label: 'com.jazzdev.jazz.morning.start', reason: 'prefix', bytes: Buffer.byteLength(current) },
+      { file: 'com.user.jazz.plist', label: 'com.user.jazz', reason: 'jazz-sh', bytes: Buffer.byteLength(legacy) },
+    ])
+    // pmset -g sched 출력(서버 /api/status의 pmset)
+    expect(readFileSync(join(dir ?? '', 'pmset-sched.txt'), 'utf8')).toBe(`${STATUS.pmset}\n`)
     // 복구용 alarms.json: API로 받은 값(서버 alarms.json 모양)
     const restored = JSON.parse(readFileSync(join(dir ?? '', 'alarms.json'), 'utf8')) as { wake_lead_min: number; alarms: unknown[] }
     expect(restored).toStrictEqual({ wake_lead_min: 5, alarms: EXAMPLE_DATA.alarms })
@@ -79,7 +111,103 @@ describe('backup (S18)', () => {
     // 복구는 안내만: launchctl을 실행하라는 문구가 아니라 앱에서 다시 적용
     const readme = readFileSync(join(dir ?? '', 'README.txt'), 'utf8')
     expect(readme).toContain('launchctl을 직접 실행하지 않습니다')
-    expect(JSON.parse(readFileSync(join(dir ?? '', 'meta.json'), 'utf8'))).toMatchObject({ mode: 'sandbox', op: 'apply', location: CONFIG.location })
+    expect(JSON.parse(readFileSync(join(dir ?? '', 'meta.json'), 'utf8'))).toMatchObject({
+      mode: 'sandbox',
+      op: 'apply',
+      location: CONFIG.location,
+      contents: { launchAgents: { collected: true, count: 2 }, pmset: { source: expect.stringContaining('pmset -g sched') as string } },
+    })
+  })
+
+  it('selectJazzPlists: 지금 접두사 라벨·jazz.sh 실행(예전 라벨)·읽지 못했지만 jazz 표식이 있는 plist만', () => {
+    const enc = (s: string) => new TextEncoder().encode(s)
+    const pl = (label: string, args: string[]) =>
+      enc(`<?xml version="1.0"?><plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array>${args.map((a) => `<string>${a}</string>`).join('')}</array></dict></plist>`)
+    const picked = selectJazzPlists(
+      [
+        { name: 'com.jazzdev.jazz.a.start.plist', data: pl('com.jazzdev.jazz.a.start', ['/bin/true']) }, // 접두사
+        { name: 'legacy.plist', data: pl('com.user.jazz', ['/bin/bash', '~/scripts/jazz.sh']) }, // jazz.sh 이름
+        { name: 'other.plist', data: pl('com.example.other', ['/bin/bash', '/x/notjazz.sh']) }, // 관계없음
+        { name: 'com.jazzdev.jazz.b.start.plist', data: enc('<plist><dict><key>Label') }, // 깨짐 + 접두사 이름
+        { name: 'bin.plist', data: enc('bplist00....jazz.sh....') }, // 바이너리 + jazz.sh
+        { name: 'bin-other.plist', data: enc('bplist00....other....') }, // 바이너리 관계없음
+        { name: 'nolabel.plist', data: enc('<?xml version="1.0"?><plist version="1.0"><dict><key>Program</key><string>/s/jazz.sh</string></dict></plist>') },
+      ],
+      'com.jazzdev.jazz.',
+    )
+    expect(picked.map((p) => [p.file.name, p.reason, p.label])).toStrictEqual([
+      ['bin.plist', 'unreadable', undefined],
+      ['com.jazzdev.jazz.a.start.plist', 'prefix', 'com.jazzdev.jazz.a.start'],
+      ['com.jazzdev.jazz.b.start.plist', 'unreadable', undefined],
+      ['legacy.plist', 'jazz-sh', 'com.user.jazz'],
+      ['nolabel.plist', 'jazz-sh', undefined],
+    ])
+  })
+
+  // 권한(chmod 000)에 기대지 않음: root로 돌아도 결정적이도록 끊어진 링크·폴더·큰 파일로 실패를 만듦
+  it('readLaunchAgentsStrict: 폴더 없음은 빈 목록, 읽지 못한 plist·일반 파일 아님·너무 큰 plist는 예외(백업 fail-closed)', () => {
+    const root = tempRoot('autoplay-jazz-bk-strict-')
+    expect(readLaunchAgentsStrict(join(root, 'none'))).toStrictEqual([])
+    const dir = join(root, 'LaunchAgents')
+    mkdirSync(dir)
+    writeFileSync(join(dir, 'a.plist'), 'x')
+    writeFileSync(join(dir, 'note.txt'), 'not a plist')
+    expect(readLaunchAgentsStrict(dir).map((f) => f.name)).toStrictEqual(['a.plist'])
+    const message = (): string => {
+      try {
+        readLaunchAgentsStrict(dir)
+      } catch (e) {
+        return (e as Error).message
+      }
+      return ''
+    }
+    // 1MB 초과: 읽기 전에 stat 크기로 거부
+    writeFileSync(join(dir, 'big.plist'), Buffer.alloc(1024 * 1024 + 1))
+    expect(message()).toMatch(/너무 큽니다: big\.plist/)
+    rmSync(join(dir, 'big.plist'))
+    // 일반 파일이 아님: 읽기(EISDIR) 전에 stat 종류로 거부
+    mkdirSync(join(dir, 'folder.plist'))
+    expect(message()).toMatch(/일반 파일이 아닙니다: folder\.plist/)
+    rmSync(join(dir, 'folder.plist'), { recursive: true })
+    // 읽지 못함: 끊어진 링크(대상 없음)
+    symlinkSync(join(root, 'missing-target'), join(dir, 'dangling.plist'))
+    expect(message()).toMatch(/읽지 못했습니다: dangling\.plist \(ENOENT\)/)
+    // 오류 문구에 폴더 전체 경로를 넣지 않음(파일 이름·오류 코드만)
+    expect(message()).not.toContain(root)
+  })
+
+  it('readLaunchAgentsStrict confineTo(sandbox): 링크 plist·링크 폴더는 대상과 상관없이 읽지 않음, live(옵션 없음)는 링크를 따라감', () => {
+    const root = tempRoot('autoplay-jazz-bk-confine-')
+    const devHome = join(root, 'dev-home')
+    const agents = join(devHome, 'Library', 'LaunchAgents')
+    const outside = join(root, 'outside') // "실제 계정 쪽"을 흉내 내는 다른 임시 폴더
+    mkdirSync(agents, { recursive: true })
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'com.someone.jazz.morning.start.plist'), 'outside-content')
+    writeFileSync(join(agents, 'com.jazzdev.jazz.a.start.plist'), 'inside')
+    const opts = { confineTo: devHome }
+    expect(readLaunchAgentsStrict(agents, opts).map((f) => f.name)).toStrictEqual(['com.jazzdev.jazz.a.start.plist'])
+    // Library가 아직 없으면 예약 없음
+    expect(readLaunchAgentsStrict(join(root, 'empty-home', 'Library', 'LaunchAgents'), { confineTo: join(root, 'empty-home') })).toStrictEqual([])
+
+    // ① plist 링크: sandbox는 예외(밖을 가리키든), live는 따라가 읽음
+    symlinkSync(join(outside, 'com.someone.jazz.morning.start.plist'), join(agents, 'z-link.plist'))
+    expect(() => readLaunchAgentsStrict(agents, opts)).toThrow(/링크라 읽지 않았습니다 \(sandbox\): z-link\.plist/)
+    expect(new TextDecoder().decode(readLaunchAgentsStrict(agents).find((f) => f.name === 'z-link.plist')?.data)).toBe('outside-content')
+    // 대상이 없는 링크도 "링크"로 거부(대상을 stat하지 않으므로 ENOENT가 아님)
+    rmSync(join(agents, 'z-link.plist'))
+    symlinkSync(join(outside, 'nope.plist'), join(agents, 'z-link.plist'))
+    expect(() => readLaunchAgentsStrict(agents, opts)).toThrow(/링크라 읽지 않았습니다/)
+    rmSync(join(agents, 'z-link.plist'))
+
+    // ② LaunchAgents 폴더 자체가 밖을 가리키는 링크: 목록도 읽지 않음
+    const devHome2 = join(root, 'dev-home2')
+    mkdirSync(join(devHome2, 'Library'), { recursive: true })
+    symlinkSync(outside, join(devHome2, 'Library', 'LaunchAgents'))
+    expect(() => readLaunchAgentsStrict(join(devHome2, 'Library', 'LaunchAgents'), { confineTo: devHome2 })).toThrow(/경로에 링크가 있어/)
+
+    // ③ 폴더가 confineTo 밖(문자열)
+    expect(() => readLaunchAgentsStrict(outside, opts)).toThrow(/허용된 폴더 밖/)
   })
 
   it('keeps 20', () => {

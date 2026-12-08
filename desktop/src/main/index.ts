@@ -14,7 +14,7 @@ import { allowedWriteRoots, FsGuard, realpathNearest } from './fsGuard'
 import { HealthMonitor } from './health'
 import { registerIpc } from './ipcHandlers'
 import { planLiveLaunch } from './launchPlan'
-import { decideLiveLocation, readLaunchAgents } from './liveLocation'
+import { decideLiveLocation, readLaunchAgents, readLaunchAgentsStrict } from './liveLocation'
 import type { LiveLocation } from './liveLocation'
 import { SANDBOX_USER } from './proc'
 import { DraftGuard, QuitController } from './quitGuard'
@@ -191,6 +191,16 @@ function startApp(): void {
     backup: (s) => {
       if (!backups) throw new Error(backupError ?? '백업 위치를 준비하지 못했습니다')
       return backups.create(s)
+    },
+    // ADR-0002 8절: 백업에 jazz plist 원문. 사이드카의 HOME과 같은 곳의 LaunchAgents를 읽기 전용으로 읽습니다.
+    // sandbox는 .dev-home(planLaunch와 같은 경로)만, live는 실제 계정. live-readonly는 이 단계 전에 거부됩니다.
+    // sandbox는 confineTo로 .dev-home 안의 링크를 막음(링크 대상이 실제 계정 쪽이어도 stat조차 하지 않음).
+    readLaunchAgents: () => {
+      if (mode === 'sandbox') {
+        const devHomeDir = join(app.getAppPath(), '.dev-home')
+        return readLaunchAgentsStrict(join(devHomeDir, 'Library', 'LaunchAgents'), { confineTo: devHomeDir })
+      }
+      return readLaunchAgentsStrict(join(userInfo().homedir, 'Library', 'LaunchAgents'))
     },
     onBackup: (dir) => store.setLastBackup(dir),
     // 409 확인에서 취소하면 그 적용을 위해 만든 백업 하나만 지움(2026-12-08 결정, FsGuard 경유)

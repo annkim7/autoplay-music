@@ -20,7 +20,9 @@
 import { parseAlarmInput, parseSettingsInput } from '../shared/schema'
 import type { ApiError, ApiResult, AppMode, ConfigView, Location, PostView, SettingsInput, StatusView } from '../shared/schema'
 import type { PostOp, PostOptions } from './apiProxy'
+import { selectJazzPlists } from './backup'
 import type { BackupSnapshot } from './backup'
+import type { PlistFile } from './liveLocation'
 import { findVanishing, parseAgentLabels } from './vanishing'
 import type { VanishingItem } from './vanishing'
 
@@ -42,6 +44,11 @@ export interface WriteFlowDeps {
   readonly confirmCopy: (loc: Location) => Promise<boolean>
   /** S18 백업. 폴더 경로를 돌려주고 실패하면 예외 */
   readonly backup: (s: BackupSnapshot) => string
+  /**
+   * 백업에 담을 LaunchAgents plist 읽기(ADR-0002 8절, 읽기 전용·엄격: 실패하면 예외 → 적용하지 않음).
+   * index.ts가 모드별 HOME(sandbox는 `.dev-home`)의 LaunchAgents로 묶어 넘깁니다. 없으면 수집하지 않고 meta에 기록.
+   */
+  readonly readLaunchAgents?: () => readonly PlistFile[]
   /** 백업을 만들었을 때(앱 상태의 lastBackup) */
   readonly onBackup?: (dir: string) => void
   /**
@@ -137,10 +144,12 @@ export class WriteFlow {
         }
         if (!go) return fail('cancelled', '사라지는 예약 확인에서 취소했습니다. 아무것도 바뀌지 않았습니다')
       }
-      // 5. S18 백업 (fail-closed)
+      // 5. S18 백업 (fail-closed). jazz plist 원문 수집도 백업의 일부라, 읽지 못하면 적용하지 않습니다.
       let dir: string
       try {
-        dir = this.#d.backup({ mode: this.#d.mode, config: cfg.value, status: st.value, next })
+        const read = this.#d.readLaunchAgents
+        const launchAgents = read ? selectJazzPlists(read(), this.#d.labelPrefix) : undefined
+        dir = this.#d.backup({ mode: this.#d.mode, config: cfg.value, status: st.value, next, ...(launchAgents ? { launchAgents } : {}) })
       } catch (e) {
         return fail('backup-failed', `적용 전 자동 백업에 실패해 적용하지 않았습니다: ${e instanceof Error ? e.message : String(e)}`)
       }

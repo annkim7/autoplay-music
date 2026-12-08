@@ -4,9 +4,11 @@
  * - 위치: `<userData>/backups/<시각>/`. 패키징 뒤 userData는 `~/Library/Application Support/Autoplay Jazz/`,
  *   **패키징 전에는 `desktop/.dev-home/userData`**(index.ts가 `app.setPath`로 분리)라 sandbox 백업이 실제 백업
  *   폴더에 섞이지 않습니다. `backupRoot()`가 패키징 전 userData가 dev-home 아래인지 다시 확인합니다.
- * - 내용: **사이드카 API로 받은 값만** 씁니다(S20: 앱은 `~/scripts` 파일을 직접 읽어 복사하지도 쓰지도 않음).
- *   `alarms.json`(적용 전 저장된 설정, 복구용 모양), `config.json`(GET /api/config 원형), `status.json`(등록된 예약·pmset),
- *   `request.json`(이번에 적용할 새 설정), `meta.json`, `README.txt`(복구 안내).
+ * - 내용(ADR-0002 8절): 설정·상태는 **사이드카 API로 받은 값만** 씁니다(S20: 앱은 `~/scripts` 파일을 직접 읽어
+ *   복사하지도 쓰지도 않음). `alarms.json`(복구용 모양), `config.json`, `status.json`(로그 제외), `request.json`,
+ *   `pmset-sched.txt`(`/api/status`의 pmset = 서버의 `pmset -g sched` 출력), `launchagents/`(jazz plist **원문 바이트**,
+ *   main이 HOME의 LaunchAgents를 읽기 전용으로 읽음: sandbox는 `.dev-home`, live는 실제 계정) + `launchagents.json`,
+ *   `meta.json`, `README.txt`(복구 안내). 마스킹은 하지 않습니다(남경 님 결정 사항).
  * - 쓰기와 지우기는 모두 `FsGuard`로만 합니다. 보관 개수(20개)를 넘으면 이름 규칙에 맞는 오래된 폴더부터 지웁니다.
  * - 복구는 **안내만** 합니다. 앱이 `launchctl`을 직접 실행하지 않습니다.
  * - 실패하면 예외를 던집니다. 적용 흐름은 이때 적용하지 않습니다(fail-closed, writeFlow.ts).
@@ -16,6 +18,8 @@ import { lstatSync, readdirSync } from 'node:fs'
 import { posix } from 'node:path'
 import type { AppMode, ConfigView, SettingsInput, StatusView } from '../shared/schema'
 import type { FsGuard } from './fsGuard'
+import { jazzShArgs, parsePlistXml } from './liveLocation'
+import type { PlistFile } from './liveLocation'
 
 export const BACKUP_KEEP = 20
 /** `YYYYMMDD-HHMMSS-mmm` 또는 같은 밀리초에 겹치면 `-2`, `-3`… */
@@ -38,14 +42,64 @@ export function backupRoot(input: { packaged: boolean; userData: string; devHome
   return posix.join(userData, 'backups')
 }
 
+/** 백업에 담을 plist 하나와 담은 이유 */
+export interface SelectedPlist {
+  readonly file: PlistFile
+  readonly label?: string
+  /**
+   * - prefix: Label이 지금 접두사(`com.<user>.jazz.`)로 시작
+   * - jazz-sh: 이름이 `jazz.sh`인 인자를 실행(예전 라벨 포함, `live_dirs()`와 같은 이름 규칙)
+   * - unreadable: 읽지 못한(바이너리·깨진) plist인데 파일 이름이 접두사로 시작하거나 원문에 `jazz.sh`가 있음
+   */
+  readonly reason: 'prefix' | 'jazz-sh' | 'unreadable'
+}
+
+const PLIST_NAME_RE = /^[^/\0]{1,255}\.plist$/
+
+function plistLabel(text: string): string | undefined {
+  try {
+    const pl = parsePlistXml(text)
+    if (typeof pl === 'object' && pl !== null && !Array.isArray(pl) && typeof pl['Label'] === 'string') return pl['Label']
+  } catch {
+    // 아래에서 unreadable로 판정
+  }
+  return undefined
+}
+
+/**
+ * ADR-0002 8절 "jazz plist 전부(`com.<user>.jazz.*`와 `jazz.sh`를 실행하는 예전 라벨)" 고르기 (순수 함수).
+ * `jazz.sh`는 이름만 봅니다(`live_dirs()` 규칙, `runs_our_script`보다 넓음): 파일시스템을 보지 않고, 백업은 빠뜨리는
+ * 것보다 더 담는 쪽이 안전하기 때문입니다. 관계없는 plist는 담지 않습니다.
+ */
+export function selectJazzPlists(files: readonly PlistFile[], prefix: string): SelectedPlist[] {
+  const out: SelectedPlist[] = []
+  for (const f of [...files].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    if (!PLIST_NAME_RE.test(f.name)) continue
+    const text = new TextDecoder('utf-8', { fatal: false }).decode(f.data)
+    const binary = text.startsWith('bplist')
+    const label = binary ? undefined : plistLabel(text)
+    if (label !== undefined) {
+      if (label.startsWith(prefix)) out.push({ file: f, label, reason: 'prefix' })
+      else if ((jazzShArgs(text) ?? []).length > 0) out.push({ file: f, label, reason: 'jazz-sh' })
+      continue
+    }
+    const args = binary ? undefined : jazzShArgs(text)
+    if (args !== undefined && args.length > 0) out.push({ file: f, reason: 'jazz-sh' })
+    else if (args === undefined && (f.name.startsWith(prefix) || text.includes('jazz.sh'))) out.push({ file: f, reason: 'unreadable' })
+  }
+  return out
+}
+
 export interface BackupSnapshot {
   readonly mode: AppMode
   /** 적용 직전 GET /api/config */
   readonly config: ConfigView
-  /** 적용 직전 GET /api/status (로그는 담지 않음) */
+  /** 적용 직전 GET /api/status (로그는 담지 않음). `pmset`은 서버의 `pmset -g sched` 출력 */
   readonly status: StatusView
   /** 이번에 적용할 설정(main이 검증한 값, confirm_copy 없음) */
   readonly next: SettingsInput
+  /** 적용 직전 jazz plist 원문(`selectJazzPlists`). undefined면 수집하지 않음(meta에 기록) */
+  readonly launchAgents?: readonly SelectedPlist[]
 }
 
 const pad = (n: number, w = 2): string => String(n).padStart(w, '0')
@@ -75,7 +129,12 @@ const README = (when: string): string =>
     '- config.json : 적용 전 설정 화면이 본 전체 응답 (dirty·pmset·설치 위치 포함)',
     '- status.json : 적용 전에 등록돼 있던 알람 예약과 Mac 깨우기(pmset) 상태',
     '- request.json: 이번에 적용하려던 새 설정',
-    '- meta.json   : 시각·모드·설치 위치',
+    '- pmset-sched.txt  : 적용 전 "pmset -g sched" 출력',
+    '- launchagents/    : 적용 전 jazz 알람 예약 plist 원문(지금 이름의 예약과 jazz.sh를 실행하는 예전 이름의 예약)',
+    '- launchagents.json: 위 plist 목록(파일 이름·라벨·담은 이유·크기)',
+    '- meta.json   : 시각·모드·설치 위치·담은 항목',
+    '',
+    '주의: plist와 설정에는 홈 폴더 경로·계정 이름·알람 검색어가 들어 있습니다. 다른 사람과 공유하지 마세요.',
     '',
     '되돌리는 방법 (안내만 합니다. 앱은 launchctl을 직접 실행하지 않습니다):',
     '1. 앱의 편집 화면에서 alarms.json의 알람 값대로 고칩니다.',
@@ -155,9 +214,35 @@ export class BackupStore {
       this.#guard.writeFile(posix.join(dir, 'config.json'), j(s.config))
       this.#guard.writeFile(posix.join(dir, 'status.json'), j({ pmset: s.status.pmset, agent: s.status.agent }))
       this.#guard.writeFile(posix.join(dir, 'request.json'), j(s.next))
+      // pmset -g sched 출력(서버 /api/status의 pmset, 앞뒤 공백 제거·비어 있으면 "(예약 없음)")
+      this.#guard.writeFile(posix.join(dir, 'pmset-sched.txt'), `${s.status.pmset}\n`)
+      // jazz plist 원문 바이트 그대로 + 목록
+      if (s.launchAgents) {
+        const la = posix.join(dir, 'launchagents')
+        this.#guard.mkdir(la)
+        for (const p of s.launchAgents) {
+          if (!PLIST_NAME_RE.test(p.file.name) || p.file.name === '..' || p.file.name.startsWith('.')) {
+            throw new Error('plist 파일 이름이 올바르지 않아 백업하지 않았습니다')
+          }
+          this.#guard.writeFile(posix.join(la, p.file.name), p.file.data)
+        }
+        this.#guard.writeFile(
+          posix.join(dir, 'launchagents.json'),
+          j(s.launchAgents.map((p) => ({ file: p.file.name, ...(p.label === undefined ? {} : { label: p.label }), reason: p.reason, bytes: p.file.data.length }))),
+        )
+      }
       this.#guard.writeFile(
         posix.join(dir, 'meta.json'),
-        j({ createdAt: at.toISOString(), mode: s.mode, op: 'apply', location: s.config.location }),
+        j({
+          createdAt: at.toISOString(),
+          mode: s.mode,
+          op: 'apply',
+          location: s.config.location,
+          contents: {
+            launchAgents: s.launchAgents ? { collected: true, count: s.launchAgents.length } : { collected: false },
+            pmset: { source: 'GET /api/status pmset (pmset -g sched)' },
+          },
+        }),
       )
       this.#guard.writeFile(posix.join(dir, 'README.txt'), README(at.toISOString()))
     } catch (e) {
