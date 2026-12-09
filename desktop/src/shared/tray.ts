@@ -8,6 +8,29 @@
 
 export type PendingTrayAction = { readonly kind: 'play'; readonly alarmId: string; readonly label: string } | { readonly kind: 'stop' }
 
+/**
+ * 대기 이유 (M5 3단계, 남경 님 결정 2026-12-09 19:51·20:09). 대기 동작은 한 줄로 차례로 실행되므로 이유는 **하나**
+ * (지금 앞을 막고 있는 것)만 보여 줍니다. 우선순위: 설정 창이 시작한 쓰기 세션(동시에 하나뿐) → 앞선 Tray 동작.
+ * - `apply`: 적용 세션 전체(S17 확인·백업·409 확인·POST)
+ * - `save`: 저장(초안) 세션, `test`: 재생 테스트 세션
+ * - `unknown`: 무엇이 실행 중인지 모를 때(설정 창의 "재생 정지" 세션, 종류를 알 수 없는 세션). "적용"이라고 말하지 않습니다.
+ * - `tray`: 앞선 Tray 동작(재생·정지)이 실행 중이거나, 대기열이 막 다음 동작으로 넘어가는 순간.
+ */
+export type WaitReason = 'apply' | 'save' | 'test' | 'tray' | 'unknown'
+
+export const WAIT_PHRASE: Readonly<Record<WaitReason, string>> = {
+  apply: '적용이 끝나면 실행됩니다',
+  save: '저장이 끝나면 실행됩니다',
+  test: '재생 테스트가 끝나면 실행됩니다',
+  tray: '앞선 메뉴 막대 동작이 끝나면 실행됩니다',
+  unknown: '진행 중인 작업이 끝나면 실행됩니다',
+}
+
+/** 설정 창이 시작한 쓰기 세션 종류 → 대기 이유. `stop`(재생 정지)·없음·모르는 값은 unknown */
+export function waitReasonForSession(kind: string | undefined): WaitReason {
+  return kind === 'apply' || kind === 'save' || kind === 'test' ? kind : 'unknown'
+}
+
 export interface TrayStateView {
   /** 표시용 "화 08:00 아침 재즈" (적용된 값 기준). 없으면 undefined */
   readonly nextAlarm?: string
@@ -19,11 +42,17 @@ export interface TrayStateView {
   readonly launchdBroken: readonly string[]
   /** 적용이 끝나기를 기다리는 Tray 동작(Q-M5-4 → 나) */
   readonly pending: readonly PendingTrayAction[]
-  /** 마지막 Tray 동작 결과 중 알릴 것(실패 등) */
+  /** 대기 동작이 있을 때 지금 기다리는 이유 */
+  readonly pendingReason?: WaitReason
+  /** 마지막 Tray 동작 결과 중 알릴 것(실패 등, ⚠) */
   readonly notice?: string
+  /** 마지막 Tray 동작이 실행됨(✓). 예: "19:48 정지 실행됨" */
+  readonly done?: string
+  /** Tray 동작이 끝날 때마다 1씩 늘어남(설정 창이 "최근 로그"를 다시 받는 신호) */
+  readonly actionSeq: number
 }
 
-export const EMPTY_TRAY_STATE: TrayStateView = { known: false, dirty: false, launchdBroken: [], pending: [] }
+export const EMPTY_TRAY_STATE: TrayStateView = { known: false, dirty: false, launchdBroken: [], pending: [], actionSeq: 0 }
 
 export interface AppSettings {
   /** 로그인 시 자동 실행 */

@@ -16,8 +16,9 @@
  * 사이드카 연결의 base(`<base>/jazz.sh`만 씀). 적용 중 대기 규칙은 trayActions.ts.
  */
 import type { AlarmInput, AlarmView, ApiResult, ConfigView, PostView, StatusView } from '../shared/schema'
-import type { TrayStateView } from '../shared/tray'
-import { appliedAlarmsFromAgent, stopTargetIds } from './agentSchedule'
+import { waitReasonForSession } from '../shared/tray'
+import type { TrayStateView, WaitReason } from '../shared/tray'
+import { appliedAlarmsFromAgent, registeredStartIds, stopTargetIds } from './agentSchedule'
 import { formatNextAlarm, nextAlarm } from './nextAlarm'
 import type { NextAlarm, NextAlarmInput } from './nextAlarm'
 import type { Mode } from './proc'
@@ -46,6 +47,8 @@ export interface TrayControllerDeps {
   scriptsBase(): string | undefined
   /** 쓰기 세션(WriteFlow) */
   isBusy(): boolean
+  /** 진행 중인 쓰기 세션의 종류(WriteFlow.kind). 없거나 모르면 undefined → 대기 문구는 unknown */
+  sessionKind?(): string | undefined
   whenIdle(): Promise<void>
   testPlay(alarm: AlarmInput): Promise<ApiResult<PostView>>
   testStop(): Promise<ApiResult<PostView>>
@@ -83,6 +86,10 @@ export class TrayController {
   readonly #queue: TrayActionQueue
   #config: ConfigView | undefined
   #applied: NextAlarmInput[] = []
+  /** 등록된 시작 예약 라벨이 하나 이상 있음(a: dirty 경고 숨김 판단) */
+  #hasApplied = false
+  /** 지금 쓰기 세션이 Tray 자신이 시작한 것(재생 ①·정지 ①)인지 — 대기 이유를 "앞선 메뉴 막대 동작"으로 */
+  #ownSession = false
   #statusKnown = false
   #stopIds: string[] = []
   #base: string | undefined
@@ -151,6 +158,7 @@ export class TrayController {
     if (cfg.ok) this.#config = cfg.value
     if (st.ok) {
       this.#applied = appliedAlarmsFromAgent(st.value.agent, this.#d.labelPrefix, this.#config?.alarms ?? [])
+      this.#hasApplied = registeredStartIds(st.value.agent, this.#d.labelPrefix).length > 0
       this.#statusKnown = true
     }
     if (st.ok) {
@@ -174,11 +182,14 @@ export class TrayController {
       sidecarReady: this.#d.sidecarReady(),
       next,
       loading: !this.#statusKnown,
+      hasApplied: this.#hasApplied,
       dirty: cfg?.dirty ?? false,
       launchdBroken: cfg?.launchd_broken ?? [],
       playable: this.#playable(),
       pending: this.#queue.pending,
+      pendingReason: this.#waitReason(),
       ...(this.#queue.notice ? { notice: this.#queue.notice } : {}),
+      ...(this.#queue.done ? { done: this.#queue.done } : {}),
     })
     const title = this.#d.showTime() && next ? next.start : ''
     this.#lastItems = items
@@ -195,14 +206,34 @@ export class TrayController {
 
   #stateFor(next: NextAlarm | null): TrayStateView {
     const cfg = this.#config
+    const pending = this.#d.mode === 'live-readonly' ? [] : this.#queue.pending
     return {
       ...(next ? { nextAlarm: formatNextAlarm(next), nextTime: next.start } : {}),
       known: cfg !== undefined,
       dirty: cfg?.dirty ?? false,
       launchdBroken: cfg?.launchd_broken ?? [],
-      pending: this.#d.mode === 'live-readonly' ? [] : this.#queue.pending,
+      pending,
+      ...(pending.length > 0 ? { pendingReason: this.#waitReason() } : {}),
       ...(this.#queue.notice ? { notice: this.#queue.notice } : {}),
+      ...(this.#queue.done ? { done: this.#queue.done } : {}),
+      actionSeq: this.#queue.seq,
     }
+  }
+
+  /**
+   * 대기 이유(남경 님 결정 19:51·20:09). 우선순위:
+   * 1. 설정 창이 시작한 쓰기 세션이 진행 중 → 그 종류(apply·save·test). 재생 정지(stop)·모르는 종류는 unknown
+   * 2. 그 밖(Tray 자신이 시작한 세션이거나, 앞선 Tray 동작 실행 중, 대기열이 다음 동작으로 넘어가는 순간) → tray
+   */
+  #waitReason(): WaitReason {
+    if (this.#d.isBusy() && !this.#ownSession) return waitReasonForSession(this.#d.sessionKind?.())
+    return 'tray'
+  }
+
+  /** 결과 문장의 시각(로컬 HH:MM) */
+  #hhmm(): string {
+    const d = this.#d.now?.() ?? new Date()
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
   }
 
   onAction(a: TrayAction): void {
@@ -244,16 +275,27 @@ export class TrayController {
     if (!a) return { notice: '재생하지 못함: 알람을 찾지 못했습니다' }
     // 세션 확인과 testPlay 시작은 같은 tick(WriteFlow는 첫 await 전에 running을 세움)
     if (this.#d.isBusy()) return 'busy'
-    const r = await this.#d.testPlay(toAlarmInput(a))
+    const r = await this.#own(() => this.#d.testPlay(toAlarmInput(a)))
     if (!r.ok && r.error.kind === 'busy') return 'busy'
     const why = errText(r)
-    return why ? { notice: `재생하지 못함: ${why}` } : {}
+    // 서버가 재생을 시작했다는 뜻까지만("실행됨"). 실제로 소리가 났는지는 로그 몫
+    return why ? { notice: `재생하지 못함: ${why}` } : { done: `${this.#hhmm()} 재생 실행됨: ${a.name.trim() || a.id}` }
+  }
+
+  /** Tray가 시작한 쓰기 세션 구간 표시(대기 이유 판단용). 세션 시작과 같은 tick에서 켭니다 */
+  async #own<T>(fn: () => Promise<T>): Promise<T> {
+    this.#ownSession = true
+    try {
+      return await fn()
+    } finally {
+      this.#ownSession = false
+    }
   }
 
   async #stop(): Promise<ActionOutcome> {
     if (this.#d.isBusy()) return 'busy'
     // ① 재생 테스트 탭 (/api/stop). 사이드카가 없으면 실패하지만 ②는 계속
-    const r1 = await this.#d.testStop()
+    const r1 = await this.#own(() => this.#d.testStop())
     if (!r1.ok && r1.error.kind === 'busy') return 'busy'
     const notes: string[] = []
     const why1 = errText(r1)
@@ -270,6 +312,7 @@ export class TrayController {
       const failed = results.filter((x) => x.status === 'failed' || x.status === 'invalid').map((x) => x.id)
       if (failed.length > 0) notes.push(`정지하지 못한 알람: ${failed.join(', ')}`)
     }
-    return notes.length > 0 ? { notice: `정지: ${notes.join(' / ')}` } : {}
+    // 성공 문구는 "정지 실행됨"까지만. jazz.sh는 탭 기록이 없어도 exit 0이라 "탭을 닫음"을 알 수 없음(세부는 로그)
+    return notes.length > 0 ? { notice: `정지: ${notes.join(' / ')}` } : { done: `${this.#hhmm()} 정지 실행됨` }
   }
 }

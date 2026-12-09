@@ -20,6 +20,7 @@ import {
   isDirty,
   MAX_ALARMS,
   newAlarm,
+  pendingText,
   toAlarmInput,
   toggleDay,
   toPayload,
@@ -116,6 +117,18 @@ export function App() {
     if (ready) refresh()
   }, [ready, refresh])
 
+  // 상태(최근 로그)만 다시 받기. 준비 전에는 부르지 않음(받아 둔 로그를 오류로 덮지 않게)
+  const refreshStatus = useCallback(() => {
+    if (!ready) return
+    void window.jazz.getStatus().then((result) => setStatus({ state: 'done', result }))
+  }, [ready])
+
+  // Tray 동작(즉시·대기 뒤)이 끝날 때마다 main이 actionSeq를 올림 → 최근 로그를 다시 받음(새 폴링 없음)
+  const actionSeq = tray?.actionSeq ?? 0
+  useEffect(() => {
+    if (actionSeq > 0) refreshStatus()
+  }, [actionSeq, refreshStatus])
+
   const cfg = config.state === 'done' && config.result.ok ? config.result.value : undefined
 
   // 설정을 새로 받으면 기준을 바꿉니다. 고치던 초안이 있으면 덮어쓰지 않습니다.
@@ -152,9 +165,13 @@ export function App() {
         // 저장·적용이 끝나면 저장값을 다시 받아 초안 기준으로 삼습니다(실패·취소면 고치던 초안을 그대로 둠).
         setForm({})
         refresh()
+      } else {
+        // 취소·실패·재생 테스트·정지: 고치던 초안은 그대로 두고 상태(최근 로그)만 다시 받음
+        refreshStatus()
       }
     } catch {
       setOutcome({ level: 'error', title: `${OP_DONE[op] ?? op} 실패`, lines: ['앱 내부 오류'] })
+      refreshStatus()
     } finally {
       setWorking(undefined)
     }
@@ -372,9 +389,10 @@ export function App() {
         )}
         {tray && tray.pending.length > 0 && (
           <p className="sub">
-            메뉴 막대 동작 대기 중(적용이 끝나면 실행됩니다): {tray.pending.map((a) => (a.kind === 'play' ? `재생 ${a.label}` : '정지')).join(', ')}
+            {pendingText(tray)}
           </p>
         )}
+        {tray?.done && !tray.notice && <p className="sub">메뉴 막대: ✓ {tray.done}</p>}
         {tray?.notice && <p className="error-text">메뉴 막대: {tray.notice}</p>}
       </section>
 

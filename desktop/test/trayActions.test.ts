@@ -196,6 +196,31 @@ describe('TrayActionQueue', () => {
     expect(t.ran.length).toBe(6)
   })
 
+  it('M5 3단계 b: 성공 문장은 done, 끝날 때마다 seq+1, 실패면 done을 지움, 새 요청 때 둘 다 지움', async () => {
+    let fail = false
+    const t = setup({ stop: async () => (fail ? { notice: '정지: x', done: '무시됨' } : { done: '19:48 정지 실행됨' }) })
+    expect(t.q.seq).toBe(0)
+    t.q.request(stop)
+    await flush()
+    expect([t.q.done, t.q.notice, t.q.seq]).toEqual(['19:48 정지 실행됨', undefined, 1])
+    fail = true
+    t.q.request(stop)
+    expect([t.q.done, t.q.notice]).toEqual([undefined, undefined]) // 새 요청이 들어오면 지난 결과를 지움
+    await flush()
+    expect([t.q.done, t.q.notice, t.q.seq]).toEqual([undefined, '정지: x', 2])
+  })
+
+  it('M5 3단계: 실행 중에는 executing, 끝나면 false', async () => {
+    let release: () => void = () => {}
+    const t = setup({ play: () => new Promise<ActionOutcome>((r) => (release = () => r({}))) })
+    t.q.request(play('a'))
+    await flush()
+    expect(t.q.executing).toBe(true)
+    release()
+    await flush()
+    expect(t.q.executing).toBe(false)
+  })
+
   it('실패 문장은 notice로, 다음 요청 때 지움. 예외는 내부 오류 문장', async () => {
     const t = setup({ stop: async () => ({ notice: '정지: x' }), play: async () => Promise.reject(new Error('boom')) })
     t.q.request(stop)

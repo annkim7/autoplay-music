@@ -28,7 +28,7 @@ function setup(opts: { failSave?: boolean } = {}) {
       testPlay: async (a) => (calls.push(['testPlay', a]), nr),
       testStop: async () => (calls.push(['testStop']), nr),
       setDraftDirty: (d) => void calls.push(['dirty', d]),
-      getTrayState: () => (calls.push(['tray']), { known: false, dirty: false, launchdBroken: [], pending: [] }),
+      getTrayState: () => (calls.push(['tray']), { known: false, dirty: false, launchdBroken: [], pending: [], actionSeq: 0 }),
       getAppSettings: () => (calls.push(['settings']), { loginItem: false, trayOnly: false, showTimeInTray: false, loginItemReal: false }),
       setAppSettings: (p) => {
         calls.push(['setSettings', p])

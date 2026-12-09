@@ -48,14 +48,26 @@ const status = (agent = AGENT): ApiResult<StatusView> => ({ ok: true, value: { p
 const fail = <T,>(): ApiResult<T> => ({ ok: false, error: { kind: 'not-ready', message: '설정 서버가 준비되지 않았습니다' } })
 const postOk: ApiResult<PostView> = { ok: true, value: { httpStatus: 200, ok: true, messages: [], errors: [], partial: false, needs_confirm: false } }
 
-function setup(o: { mode?: Mode; showTime?: boolean; busy?: boolean; config?: () => Promise<ApiResult<ConfigView>>; status?: () => Promise<ApiResult<StatusView>>; base?: string | undefined } = {}) {
+function setup(
+  o: {
+    mode?: Mode
+    showTime?: boolean
+    busy?: boolean
+    kind?: string
+    holdPlay?: boolean
+    config?: () => Promise<ApiResult<ConfigView>>
+    status?: () => Promise<ApiResult<StatusView>>
+    base?: string | undefined
+  } = {},
+) {
   const menus: Array<readonly TrayItem[]> = []
   const titles: string[] = []
   const states: TrayStateView[] = []
   const calls: string[] = []
   const timers: Array<{ fn: () => void; ms: number; cleared: boolean }> = []
   let busy = o.busy ?? false
-  let waiters: Array<() => void> = []
+  const waiters: Array<() => void> = []
+  let releasePlay: () => void = () => {}
   const fakeTimers: TrayTimers = {
     setTimeout: (fn, ms) => {
       const t = { fn, ms, cleared: false }
@@ -74,9 +86,17 @@ function setup(o: { mode?: Mode; showTime?: boolean; busy?: boolean; config?: ()
     sidecarReady: () => true,
     scriptsBase: () => ('base' in o ? o.base : '/fake/scripts'),
     isBusy: () => busy,
+    sessionKind: () => (busy ? o.kind : undefined),
     whenIdle: () => (busy ? new Promise<void>((r) => waiters.push(r)) : Promise.resolve()),
     testPlay: async (a: AlarmInput) => {
       calls.push(`testPlay:${a.id}:${a.start}`)
+      if (!o.holdPlay) return postOk
+      // Tray 자신이 시작한 재생 테스트 세션을 흉내: 끝날 때까지 쓰기 세션(kind 'test')이 진행 중
+      busy = true
+      o.kind = 'test'
+      await new Promise<void>((r) => (releasePlay = r))
+      busy = false
+      for (const w of waiters.splice(0)) w()
       return postOk
     },
     testStop: async () => {
@@ -106,12 +126,9 @@ function setup(o: { mode?: Mode; showTime?: boolean; busy?: boolean; config?: ()
     last: () => menus[menus.length - 1] ?? [],
     setBusy(v: boolean) {
       busy = v
-      if (!v) {
-        const ws = waiters
-        waiters = []
-        for (const w of ws) w()
-      }
+      if (!v) for (const w of waiters.splice(0)) w()
     },
+    releasePlay: () => releasePlay(),
   }
 }
 
@@ -240,7 +257,7 @@ describe('TrayController: 동작', () => {
   })
 
   it('적용 중이면 대기 항목을 보여 주고, 끝난 뒤 실행 (Q-M5-4)', async () => {
-    const t = setup({ busy: true })
+    const t = setup({ busy: true, kind: 'apply' })
     await t.ctl.refresh()
     act(t, { kind: 'play', alarmId: 'morning' })
     act(t, { kind: 'play', alarmId: 'morning' })
@@ -273,6 +290,80 @@ describe('TrayController: 동작', () => {
     await flush()
     expect(t.calls).toEqual([])
     expect(t.ctl.state.pending).toEqual([])
+  })
+})
+
+describe('TrayController: M5 3단계 (대기 이유·결과·a)', () => {
+  it.each([
+    ['apply', 'apply', '⏳ 적용이 끝나면 실행됩니다'],
+    ['save', 'save', '⏳ 저장이 끝나면 실행됩니다'],
+    ['test', 'test', '⏳ 재생 테스트가 끝나면 실행됩니다'],
+    ['stop(설정 창의 재생 정지)', 'stop', '⏳ 진행 중인 작업이 끝나면 실행됩니다'],
+    ['종류 모름', undefined, '⏳ 진행 중인 작업이 끝나면 실행됩니다'],
+  ] as const)('설정 창 세션 %s 중에 누르면 → 메뉴와 renderer 상태 모두 그 이유', async (_n, kind, header) => {
+    const t = setup({ busy: true, ...(kind ? { kind } : {}) })
+    await t.ctl.refresh()
+    t.ctl.onAction({ kind: 'stop' })
+    expect(label(t.last(), 'pending')).toBe(header)
+    expect(t.states.at(-1)?.pendingReason).toBe(kind === 'apply' || kind === 'save' || kind === 'test' ? kind : 'unknown')
+    expect(t.calls).toEqual([])
+  })
+
+  it('앞선 Tray 동작(재생 테스트 세션을 Tray가 시작)이 실행 중이면 "앞선 메뉴 막대 동작" — 세션 종류(test)보다 Tray 것이 맞음', async () => {
+    const t = setup({ holdPlay: true })
+    await t.ctl.refresh()
+    t.ctl.onAction({ kind: 'play', alarmId: 'morning' })
+    await flush()
+    expect(t.calls).toEqual(['testPlay:morning:09:00']) // Tray의 재생이 세션을 잡고 있음
+    t.ctl.onAction({ kind: 'stop' })
+    expect(label(t.last(), 'pending')).toBe('⏳ 앞선 메뉴 막대 동작이 끝나면 실행됩니다')
+    expect(t.states.at(-1)?.pendingReason).toBe('tray')
+    t.releasePlay()
+    await flush()
+    expect(t.calls).toEqual(['testPlay:morning:09:00', 'testStop', 'stopAlarms:morning,sleep@/fake/scripts'])
+  })
+
+  it('b: 재생·정지가 끝나면 ✓ HH:MM 결과(로컬 시각), actionSeq가 늘어남', async () => {
+    const t = setup()
+    await t.ctl.refresh()
+    expect(t.ctl.state.actionSeq).toBe(0)
+    t.ctl.onAction({ kind: 'play', alarmId: 'morning' })
+    await flush()
+    expect(label(t.last(), 'done')).toBe('✓ 07:00 재생 실행됨: 아침 재즈')
+    expect(t.states.at(-1)).toMatchObject({ done: '07:00 재생 실행됨: 아침 재즈', actionSeq: 1 })
+    t.ctl.onAction({ kind: 'stop' })
+    await flush()
+    expect(label(t.last(), 'done')).toBe('✓ 07:00 정지 실행됨')
+    expect(t.states.at(-1)).toMatchObject({ done: '07:00 정지 실행됨', actionSeq: 2 })
+  })
+
+  it('b: 대기 뒤 실행돼도 결과가 남고, 실패는 ⚠만(✓ 없음)·actionSeq는 늘어남', async () => {
+    const t = setup({ busy: true, kind: 'apply', base: undefined })
+    await t.ctl.refresh()
+    t.ctl.onAction({ kind: 'stop' })
+    t.setBusy(false)
+    await flush()
+    expect(label(t.last(), 'notice')).toMatch(/^⚠ 정지: .*설치 폴더/)
+    expect(t.last().some((i) => i.id === 'done')).toBe(false)
+    expect(t.ctl.state.actionSeq).toBe(1)
+  })
+
+  it('a: 등록된 시작 예약이 없으면 dirty여도 "⚠ 미적용 변경 있음"을 메뉴에 보이지 않음(renderer 상태의 dirty는 그대로)', async () => {
+    const t = setup({ status: async () => status('등록된 예약 없음'), config: async () => cfg({ dirty: true }) })
+    await t.ctl.refresh()
+    expect(label(t.last(), 'next-alarm')).toBe('적용된 알람 없음')
+    expect(t.last().some((i) => i.id === 'warn-dirty')).toBe(false)
+    expect(t.states.at(-1)?.dirty).toBe(true)
+  })
+
+  it('a: 등록된 시작 예약이 있으면 dirty 경고를 보임, 상태를 아직 못 받았으면 예전대로 보임', async () => {
+    const t = setup({ config: async () => cfg({ dirty: true }) })
+    await t.ctl.refresh()
+    expect(label(t.last(), 'warn-dirty')).toBe('⚠ 미적용 변경 있음')
+    const u = setup({ config: async () => cfg({ dirty: true }), status: async () => fail() })
+    await u.ctl.refresh()
+    expect(label(u.last(), 'next-alarm')).toBe('다음 알람: 불러오는 중')
+    expect(label(u.last(), 'warn-dirty')).toBe('⚠ 미적용 변경 있음')
   })
 })
 

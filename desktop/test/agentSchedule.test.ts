@@ -3,7 +3,14 @@
  * repr 문자열은 `jazz_settings.py`의 `calendar()`(:133-136)가 만들고 `status()`(:405-407)가 찍는 모양 그대로입니다.
  */
 import { describe, expect, it } from 'vitest'
-import { appliedAlarmsFromAgent, labelId, parseAgentEntries, parseCalendarInterval, stopTargetIds } from '../src/main/agentSchedule'
+import {
+  appliedAlarmsFromAgent,
+  labelId,
+  parseAgentEntries,
+  parseCalendarInterval,
+  registeredStartIds,
+  stopTargetIds,
+} from '../src/main/agentSchedule'
 import type { CalendarSlot } from '../src/main/agentSchedule'
 import { formatNextAlarm, nextAlarm } from '../src/main/nextAlarm'
 
@@ -128,6 +135,25 @@ describe('appliedAlarmsFromAgent', () => {
     const agent = `${P}morning.start\n   {'Hour': 8, 'Minute': 0}`
     const n = nextAlarm(appliedAlarmsFromAgent(agent, P, names), new Date(2026, 11, 8, 7, 0))
     expect(n && formatNextAlarm(n)).toBe('화 08:00 아침 재즈')
+  })
+})
+
+describe('registeredStartIds (M5 3단계 a)', () => {
+  it.each<[string, string, string[]]>([
+    ['시각을 읽을 수 없는 .start도 셈', `${P}weird.start\n   None`, ['weird']],
+    ['시각 줄이 없어도 셈', `${P}bare.start`, ['bare']],
+    ['.stop만 있으면 세지 않음', `${P}morning.stop\n   {'Hour': 9, 'Minute': 0}`, []],
+    ['test 제외', `${P}test.start\n   {'Hour': 5, 'Minute': 0}`, []],
+    ['다른 접두사·예전 라벨 제외', `com.user.jazz\n   {'Hour': 7, 'Minute': 0}\ncom.other.jazz.a.start\n   x`, []],
+    ['잘못된 id 제외', `${P}Bad.start\n   {'Hour': 7, 'Minute': 0}`, []],
+    ['예약 없음', '등록된 예약 없음', []],
+    [
+      '여러 개·순서 유지·중복 없음',
+      `${P}sleep.start\n   {'Hour': 22, 'Minute': 0}\n${P}morning.start\n   None\n${P}morning.stop\n   x`,
+      ['sleep', 'morning'],
+    ],
+  ])('%s', (_n, agent, want) => {
+    expect(registeredStartIds(agent, P)).toEqual(want)
   })
 })
 

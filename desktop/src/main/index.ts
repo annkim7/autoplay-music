@@ -290,6 +290,7 @@ function startApp(): { openWindow: boolean } {
     // 확인된 사이드카 연결의 대상 폴더(핸드셰이크 base, ping으로 확인됨). <base>/jazz.sh만 씁니다
     scriptsBase: () => mgrRef.current?.connection?.base,
     isBusy: () => flow.running,
+    sessionKind: () => flow.kind,
     whenIdle: () => flow.whenIdle(),
     testPlay: (a) => flow.testPlay(a),
     testStop: () => flow.testStop(),
@@ -325,7 +326,16 @@ function startApp(): { openWindow: boolean } {
     return r
   }
 
-  store.onChange((s) => mainWindow?.webContents.send(IPC.appStateChanged, s))
+  // 대기 동작이 있으면 POST가 시작·끝날 때만 대기 이유를 다시 그림(ping 결과 등 다른 앱 상태 변화로는 메뉴를 다시 만들지 않음).
+  // 새 타이머·폴링 없음. 세션 안 POST 밖 구간(S17 확인 등)의 전이는 대기열 자신의 onChange가 다시 그림.
+  let lastPostKey = ''
+  store.onChange((s) => {
+    mainWindow?.webContents.send(IPC.appStateChanged, s)
+    const key = s.pendingPost ? `${s.pendingPost.op}@${s.pendingPost.startedAt}` : ''
+    if (key === lastPostKey) return
+    lastPostKey = key
+    if (ctl.queue.pending.length > 0) ctl.render()
+  })
   registerIpc(ipcMain, {
     isAppSender: (url) => isAppUrl(url, { rendererFileUrl, devServerUrl }),
     getVersion: () => app.getVersion(),

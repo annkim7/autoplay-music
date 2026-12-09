@@ -8,6 +8,7 @@
  */
 import { NO_ALARMS_MESSAGE } from '../../shared/schema'
 import type { AlarmInput, AlarmView, ConfigView } from '../../shared/schema'
+import { WAIT_PHRASE } from '../../shared/tray'
 import type { TrayStateView } from '../../shared/tray'
 import type { SettingsDraftPayload } from '../../preload/api'
 
@@ -97,6 +98,12 @@ export function emptyDraftReason(d: Pick<Draft, 'alarms'> | undefined): string |
 export function appliedNextText(t: Pick<TrayStateView, 'nextAlarm'> | undefined): string {
   if (!t) return '적용됨: 불러오는 중'
   return t.nextAlarm ? `적용됨: ${t.nextAlarm}` : '적용됨: 다음 알람 없음'
+}
+
+/** 설정 창의 Tray 대기 줄. 메뉴 막대와 같은 문구표(`WAIT_PHRASE`), 이유가 없으면 unknown */
+export function pendingText(t: Pick<TrayStateView, 'pending' | 'pendingReason'>): string {
+  const what = t.pending.map((a) => (a.kind === 'play' ? `재생 ${a.label}` : '정지')).join(', ')
+  return `메뉴 막대 동작 대기 중(${WAIT_PHRASE[t.pendingReason ?? 'unknown']}): ${what}`
 }
 
 export interface DraftStatus {

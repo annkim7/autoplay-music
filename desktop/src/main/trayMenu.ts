@@ -8,11 +8,14 @@
  * - `live-readonly`: 재생·정지 모두 비활성 + 이유 항목(S19, ADR-0003 1절). spawnChild의 jazz.sh 거부와 별개입니다.
  * - 사이드카 미준비: 재생(`POST /api/test`)만 비활성. 정지는 켜 두지만 ①(`/api/stop`)은 실패하고 ②만 동작합니다.
  * - 재생할 알람이 0개면 "지금 재생"을 비활성(Q-M5-5 → 가와 같은 방향: 할 수 없는 동작은 끔).
- * - 적용 중(쓰기 세션)에도 재생·정지는 누를 수 있고(Q-M5-4 → 나), 대기 중인 동작은 "⏳ 적용이 끝나면 실행됩니다"
- *   아래에 보여 줍니다.
+ * - 적용 중(쓰기 세션)에도 재생·정지는 누를 수 있고(Q-M5-4 → 나), 대기 중인 동작은 대기 이유 머리 줄
+ *   ("⏳ 적용이 끝나면 실행됩니다" 등, shared/tray.ts `WAIT_PHRASE`) 아래에 보여 줍니다.
+ * - 동작이 끝나면 "✓ HH:MM 정지 실행됨" 같은 결과(실패는 ⚠)를 보여 줍니다.
+ * - 등록된 시작 예약이 없으면(받은 뒤) "적용된 알람 없음"만 보이고 dirty 경고는 숨깁니다.
  * 문구는 test/trayMenu.test.ts 스냅샷이 고정합니다.
  */
-import type { PendingTrayAction } from '../shared/tray'
+import { WAIT_PHRASE } from '../shared/tray'
+import type { PendingTrayAction, WaitReason } from '../shared/tray'
 import { formatNextAlarm } from './nextAlarm'
 import type { NextAlarm } from './nextAlarm'
 import type { Mode } from './proc'
@@ -51,10 +54,19 @@ export interface TrayState {
   readonly launchdBroken: readonly string[]
   /** "지금 재생" 하위 메뉴에 보일 알람 */
   readonly playable: readonly TrayPlayable[]
-  /** 적용이 끝나기를 기다리는 동작 */
+  /**
+   * 등록된 시작 예약(`<PREFIX><id>.start`)이 하나 이상 있는지. false이고 loading이 아니면 "적용된 알람 없음"이
+   * 이미 같은 뜻이라 dirty 경고를 따로 보이지 않습니다(M5 3단계 a). 생략하면 `next !== null`로 봅니다.
+   */
+  readonly hasApplied?: boolean
+  /** 쓰기 세션·앞선 동작이 끝나기를 기다리는 동작 */
   readonly pending?: readonly PendingTrayAction[]
-  /** 마지막 동작 결과 중 알릴 것 */
+  /** 대기 이유(하나). 생략하면 unknown */
+  readonly pendingReason?: WaitReason
+  /** 마지막 동작 실패 알림(⚠) */
   readonly notice?: string
+  /** 마지막 동작 실행됨(✓). 예: "19:48 정지 실행됨" */
+  readonly done?: string
 }
 
 export const TRAY_TEXT = {
@@ -68,10 +80,11 @@ export const TRAY_TEXT = {
   stop: '■ 정지',
   readonlyReason: '읽기 전용 모드라 재생·정지를 쓸 수 없음',
   sidecarReason: '설정 서버 준비 중이라 재생할 수 없음',
-  pendingHeader: '⏳ 적용이 끝나면 실행됩니다',
+  pendingPrefix: '⏳ ',
   pendingPlay: '    ▶ 재생: ',
   pendingStop: '    ■ 정지',
   noticePrefix: '⚠ ',
+  donePrefix: '✓ ',
   openSettings: '설정 열기',
   quit: '종료',
 } as const
@@ -93,7 +106,10 @@ export function buildTrayMenu(s: TrayState): TrayItem[] {
         : TRAY_TEXT.noApplied,
     enabled: false,
   })
-  if (s.dirty) items.push({ id: 'warn-dirty', label: TRAY_TEXT.dirty, enabled: false })
+  // a: 등록된 시작 예약이 하나도 없으면 "적용된 알람 없음"이 이미 같은 뜻 → dirty 경고는 따로 보이지 않음.
+  // 상태를 아직 못 받았으면(loading) 예전대로 보임.
+  const noneApplied = !s.loading && !(s.hasApplied ?? s.next !== null)
+  if (s.dirty && !noneApplied) items.push({ id: 'warn-dirty', label: TRAY_TEXT.dirty, enabled: false })
   for (const id of s.launchdBroken) {
     items.push({ id: `warn-broken:${id}`, label: `${TRAY_TEXT.brokenPrefix}${id}`, enabled: true, action: { kind: 'open-settings' } })
   }
@@ -121,7 +137,8 @@ export function buildTrayMenu(s: TrayState): TrayItem[] {
 
   const pending = readOnly ? [] : (s.pending ?? [])
   if (pending.length > 0) {
-    items.push({ id: 'pending', label: TRAY_TEXT.pendingHeader, enabled: false })
+    // 대기 동작은 차례로 실행되므로 이유는 하나(지금 앞을 막고 있는 것)만 머리 줄에 보이고, 동작은 그 아래에 순서대로
+    items.push({ id: 'pending', label: `${TRAY_TEXT.pendingPrefix}${WAIT_PHRASE[s.pendingReason ?? 'unknown']}`, enabled: false })
     pending.forEach((a, i) => {
       items.push({
         id: `pending:${i}`,
@@ -131,6 +148,7 @@ export function buildTrayMenu(s: TrayState): TrayItem[] {
     })
   }
   if (s.notice) items.push({ id: 'notice', label: `${TRAY_TEXT.noticePrefix}${s.notice}`, enabled: false })
+  else if (s.done) items.push({ id: 'done', label: `${TRAY_TEXT.donePrefix}${s.done}`, enabled: false })
 
   items.push(sep('sep-2'))
   items.push({ id: 'open-settings', label: TRAY_TEXT.openSettings, enabled: true, action: { kind: 'open-settings' } })

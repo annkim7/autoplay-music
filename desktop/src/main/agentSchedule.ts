@@ -186,6 +186,16 @@ export function appliedAlarmsFromAgent(
   return out
 }
 
+/** 등록된 시작 예약(`<PREFIX><id>.start`, `test` 제외)의 id. 시각을 읽을 수 없는 예약도 셉니다 */
+export function registeredStartIds(agent: string, prefix: string): string[] {
+  const out: string[] = []
+  for (const e of parseAgentEntries(agent)) {
+    const li = labelId(e.label, prefix)
+    if (li && li.kind === 'start' && li.id !== TEST_ID && !out.includes(li.id)) out.push(li.id)
+  }
+  return out
+}
+
 /**
  * 정지 ② 대상 id (Q-M5-1 B): 등록된 예약 라벨(`.start`·`.stop`)의 id ∪ `/api/config` 알람 id.
  * 형식에 맞는 id만, `test` 제외(정지 ①이 처리), 중복 제거, 처음 나온 순서. 24시간 판단은 jazz.sh에 맡깁니다.
