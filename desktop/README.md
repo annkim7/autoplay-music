@@ -368,8 +368,41 @@ Playwright가 없으므로 `test/applySmoke.test.ts`가 **실제 sandbox 사이�
 | 브라우저 방식(8765)과 동시 적용 | LOCK이 프로세스마다 따로 | ADR-0001 "감수할 점" 그대로 |
 | 진짜 창에서의 동작(대화상자 모양, 창 닫기, Cmd+Q) | sandbox는 사람이 화면에서 확인함(2026-12-08 21:48–22:15). 네이티브 확인 대화상자 중 Cmd+Q는 대화상자가 닫힐 때까지 보류된 뒤 보통 종료 흐름(① 미저장 초안 → ② 그때도 적용 세션이면 "적용 중" → ③ 종료)으로 처리되는 것을 봄. "적용 중" 대화상자(POST 진행 중, 예: live 관리자 암호 창 대기)는 아직 화면에서 보지 못함 | live 암호 창 대기 중 종료는 M6 실기기 확인, 자동화는 M6 E2E |
 
+## Tray (M5, 초안)
+
+M5는 두 단계로 나눕니다. **1단계(#45)는 결정과 무관한 순수 모듈**만 만들었고, `index.ts`에 Tray를 연결하지 않았습니다(Dock·`window-all-closed`·IPC `onTrayState`도 그대로).
+
+### 1단계에서 만든 것
+
+| 파일 | 하는 일 |
+|---|---|
+| `src/main/nextAlarm.ts` | `nextAlarm(alarms, now)` → 켜진 알람 중 `now` 이후 가장 가까운 "요일 + HH:MM". `formatNextAlarm()` → `화 08:00 아침 재즈` |
+| `src/main/trayMenu.ts` | `buildTrayMenu(state)` → Electron 없이 순수 데이터 템플릿(`{id, label, enabled, type?, submenu?, action?}`) |
+| `src/main/trayStop.ts` | `isValidStopId`(`^[a-z0-9_-]{1,32}$`), `stopAlarms(ids, deps)` → id마다 `spawnChild`로 `/bin/bash <대상>/jazz.sh stop <id>` |
+
+- **nextAlarm 규칙:** 요일 문자 `MTWRFSU` = 월~일(`jazz.sh:185-187`). 같은 분은 이미 울린 것으로 보고 다음 주기로 넘깁니다. 벽시계 분으로 비교해 TZ·DST와 무관합니다. 잘못된 `start`·`days`는 건너뛰고, 동시각이면 입력 순서로 모두 담습니다(표시는 ` 외 N개`).
+- **메뉴:** "다음 알람: … (적용됨)" / "적용된 알람 없음", dirty면 "⚠ 미적용 변경 있음", broken id마다 "⚠ 예약 누락: <id>"(누르면 설정 창). `live-readonly`는 재생·정지 비활성 + 이유, 사이드카 미준비는 재생만 비활성(정지 ②는 사이드카 없이 동작).
+- **정지(S19·S24):** 잘못된 id는 실행하지 않고 결과에 `invalid`, `test`는 정지 ①(`/api/stop`) 몫이라 `skipped-test`, `live-readonly`는 spawn 0회(`refused-readonly`). 앞단 차단과 별개로 `spawnChild`의 jazz.sh 거부(S19③)도 그대로입니다.
+- `jazz.sh`는 `alarms/<id>.conf`가 없으면 morning 외 id를 stop 전에 종료합니다(`jazz.sh:29-37`). 설정에서 지운 알람의 탭은 정지 ②로 닫히지 않습니다.
+
+### 테스트
+
+- `nextAlarm.test.ts`: 표 기반(같은 분 경계, 자정·연말 넘김, 요일 순환, 꺼짐, 잘못된 값, 동시각, 요일 문자 7개, DST 전환일 2건). now는 로컬 `Date` 생성자로 고정.
+- `trayMenu.test.ts`: 인라인 스냅샷 7개(기본/dirty/broken/dirty+broken/알람 없음/live-readonly/사이드카 미준비). `[x]`는 비활성.
+- `tray.test.ts`: `rejects invalid id`, `play/stop disabled in live-readonly`, `stop uses fakebin only`(sandbox 통합: 임시 dev-home의 `jazz.sh` 복사본을 실제 `spawnChild('sandbox')`로 정지. 모든 spawn의 PATH 첫 항목이 `dev/fakebin`이고 spawnChild를 거쳤는지 스파이로 확인, 가짜 osascript 기록은 24시간 안의 `.tab`이 있는 2개만).
+
+### 결정 대기 (다음 단계)
+
+1. 적용된 값·열린 탭을 어디서 읽을지(`state/applied.json`·`state/*.tab` 직접 vs `/api/status`·`/api/config`만) → `nextAlarm` 입력과 정지 대상 id 목록
+2. 로그인 항목, Tray 전용 시작, Tray 제목에 시각 표시
+3. Tray 아이콘
+4. 적용 중(관리자 암호 창 대기) 재생·정지 동작과 문구
+5. 알람 0개일 때 재생 비활성 여부
+
+결정 후: `index.ts`에 Tray 연결, Dock 숨김/표시, 갱신 시점(분 경계·`powerMonitor`·저장/적용 후·`fs.watch`), IPC `onTrayState`.
+
 ## 다음 마일스톤
 
-- **M5:** Tray(`spawnChild` 사용), `nextAlarm.ts`, 재생/정지, Tray의 "적용됨" 표시
+- **M5:** 위 "결정 대기" 후 Tray 연결
 - **M6:** 실제 Electron E2E(Playwright), 실기기 확인
 - 전체 계획은 [결정 기록과 마일스톤](../docs/desktop/decisions.md)
