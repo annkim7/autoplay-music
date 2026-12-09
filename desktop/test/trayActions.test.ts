@@ -210,6 +210,24 @@ describe('TrayActionQueue', () => {
     expect([t.q.done, t.q.notice, t.q.seq]).toEqual([undefined, '정지: x', 2])
   })
 
+  it('M5 4단계: clearDone은 done만 지우고(notice·seq 그대로), 지울 것이 없으면 onChange를 부르지 않음', async () => {
+    const t = setup({ stop: async () => ({ done: '19:48 정지 실행됨' }) })
+    t.q.request(stop)
+    await flush()
+    const before = t.changes
+    t.q.clearDone()
+    expect([t.q.done, t.q.seq]).toEqual([undefined, 1])
+    expect(t.changes).toBe(before + 1)
+    t.q.clearDone()
+    expect(t.changes).toBe(before + 1)
+
+    const f = setup({ stop: async () => ({ notice: '정지: x' }) })
+    f.q.request(stop)
+    await flush()
+    f.q.clearDone()
+    expect(f.q.notice).toBe('정지: x')
+  })
+
   it('M5 3단계: 실행 중에는 executing, 끝나면 false', async () => {
     let release: () => void = () => {}
     const t = setup({ play: () => new Promise<ActionOutcome>((r) => (release = () => r({}))) })

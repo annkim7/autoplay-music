@@ -2,6 +2,8 @@
  * TrayController (M5 2단계): API만으로 적용된 값(Q-M5-1 B), 메뉴·제목 갱신, 겹친 갱신, 분 타이머, 재생·정지 배선,
  * 적용 중 대기(Q-M5-4), Electron 메뉴 변환. Electron·사이드카 없이 가짜 포트로만 검사합니다.
  */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AlarmInput, AlarmView, ApiResult, ConfigView, PostView, StatusView } from '../src/shared/schema'
 import type { TrayStateView } from '../src/shared/tray'
@@ -55,6 +57,7 @@ function setup(
     busy?: boolean
     kind?: string
     holdPlay?: boolean
+    holdStop?: boolean
     config?: () => Promise<ApiResult<ConfigView>>
     status?: () => Promise<ApiResult<StatusView>>
     base?: string | undefined
@@ -68,6 +71,7 @@ function setup(
   let busy = o.busy ?? false
   const waiters: Array<() => void> = []
   let releasePlay: () => void = () => {}
+  let releaseStop: () => void = () => {}
   const fakeTimers: TrayTimers = {
     setTimeout: (fn, ms) => {
       const t = { fn, ms, cleared: false }
@@ -101,6 +105,13 @@ function setup(
     },
     testStop: async () => {
       calls.push('testStop')
+      if (!o.holdStop) return postOk
+      // Tray 자신이 시작한 정지 ① 세션을 흉내: 끝날 때까지 쓰기 세션(kind 'stop')이 진행 중
+      busy = true
+      o.kind = 'stop'
+      await new Promise<void>((r) => (releaseStop = r))
+      busy = false
+      for (const w of waiters.splice(0)) w()
       return postOk
     },
     stopAlarms: async (ids, dir): Promise<StopResult[]> => {
@@ -129,6 +140,7 @@ function setup(
       if (!v) for (const w of waiters.splice(0)) w()
     },
     releasePlay: () => releasePlay(),
+    releaseStop: () => releaseStop(),
   }
 }
 
@@ -309,18 +321,33 @@ describe('TrayController: M5 3단계 (대기 이유·결과·a)', () => {
     expect(t.calls).toEqual([])
   })
 
-  it('앞선 Tray 동작(재생 테스트 세션을 Tray가 시작)이 실행 중이면 "앞선 메뉴 막대 동작" — 세션 종류(test)보다 Tray 것이 맞음', async () => {
+  it('Tray가 시작한 재생 테스트 세션 중에 정지 → "재생 테스트가 끝나면"(남경 님 결정 22:24)', async () => {
     const t = setup({ holdPlay: true })
     await t.ctl.refresh()
     t.ctl.onAction({ kind: 'play', alarmId: 'morning' })
     await flush()
     expect(t.calls).toEqual(['testPlay:morning:09:00']) // Tray의 재생이 세션을 잡고 있음
     t.ctl.onAction({ kind: 'stop' })
-    expect(label(t.last(), 'pending')).toBe('⏳ 앞선 메뉴 막대 동작이 끝나면 실행됩니다')
-    expect(t.states.at(-1)?.pendingReason).toBe('tray')
+    expect(label(t.last(), 'pending')).toBe('⏳ 재생 테스트가 끝나면 실행됩니다')
+    expect(t.states.at(-1)?.pendingReason).toBe('test')
+    expect(t.ctl.state.pendingReason).toBe('test')
     t.releasePlay()
     await flush()
     expect(t.calls).toEqual(['testPlay:morning:09:00', 'testStop', 'stopAlarms:morning,sleep@/fake/scripts'])
+  })
+
+  it('Tray가 시작한 정지 세션(정지 ①) 중에 재생 → 그대로 "앞선 메뉴 막대 동작이 끝나면"', async () => {
+    const t = setup({ holdStop: true })
+    await t.ctl.refresh()
+    t.ctl.onAction({ kind: 'stop' })
+    await flush()
+    expect(t.calls).toEqual(['testStop']) // Tray의 정지 ①이 세션(kind 'stop')을 잡고 있음
+    t.ctl.onAction({ kind: 'play', alarmId: 'morning' })
+    expect(label(t.last(), 'pending')).toBe('⏳ 앞선 메뉴 막대 동작이 끝나면 실행됩니다')
+    expect(t.states.at(-1)?.pendingReason).toBe('tray')
+    t.releaseStop()
+    await flush()
+    expect(t.calls).toEqual(['testStop', 'stopAlarms:morning,sleep@/fake/scripts', 'testPlay:morning:09:00'])
   })
 
   it('b: 재생·정지가 끝나면 ✓ HH:MM 결과(로컬 시각), actionSeq가 늘어남', async () => {
@@ -348,6 +375,40 @@ describe('TrayController: M5 3단계 (대기 이유·결과·a)', () => {
     expect(t.ctl.state.actionSeq).toBe(1)
   })
 
+  it('결정 22:24: 설정 창을 열거나 포커스하면(onSettingsShown) ✓ 결과가 메뉴와 renderer 상태에서 함께 지워짐', async () => {
+    const t = setup()
+    await t.ctl.refresh()
+    t.ctl.onAction({ kind: 'stop' })
+    await flush()
+    expect(label(t.last(), 'done')).toBe('✓ 07:00 정지 실행됨')
+    expect(t.states.at(-1)?.done).toBe('07:00 정지 실행됨')
+    const seq = t.ctl.state.actionSeq
+    t.ctl.onSettingsShown()
+    expect(t.last().some((i) => i.id === 'done')).toBe(false)
+    expect(t.states.at(-1)?.done).toBeUndefined()
+    expect(t.ctl.state.done).toBeUndefined()
+    expect(t.ctl.state.actionSeq).toBe(seq) // 지우기는 "동작이 끝남"이 아님(최근 로그를 다시 받지 않음)
+    // 지울 것이 없으면 다시 그리지 않음(창 포커스마다 메뉴를 새로 만들지 않음)
+    const n = t.menus.length
+    t.ctl.onSettingsShown()
+    expect(t.menus.length).toBe(n)
+  })
+
+  it('결정 22:24: ⚠ 실패 알림은 창을 열거나 포커스해도 남고, 다음 Tray 동작 때 지워짐', async () => {
+    const t = setup({ base: undefined })
+    await t.ctl.refresh()
+    t.ctl.onAction({ kind: 'stop' })
+    await flush()
+    expect(label(t.last(), 'notice')).toMatch(/^⚠ 정지: /)
+    t.ctl.onSettingsShown()
+    expect(label(t.last(), 'notice')).toMatch(/^⚠ 정지: /)
+    expect(t.states.at(-1)?.notice).toMatch(/^정지: /)
+    t.ctl.onAction({ kind: 'play', alarmId: 'morning' })
+    await flush()
+    expect(t.last().some((i) => i.id === 'notice')).toBe(false)
+    expect(label(t.last(), 'done')).toBe('✓ 07:00 재생 실행됨: 아침 재즈')
+  })
+
   it('a: 등록된 시작 예약이 없으면 dirty여도 "⚠ 미적용 변경 있음"을 메뉴에 보이지 않음(renderer 상태의 dirty는 그대로)', async () => {
     const t = setup({ status: async () => status('등록된 예약 없음'), config: async () => cfg({ dirty: true }) })
     await t.ctl.refresh()
@@ -364,6 +425,25 @@ describe('TrayController: M5 3단계 (대기 이유·결과·a)', () => {
     await u.ctl.refresh()
     expect(label(u.last(), 'next-alarm')).toBe('다음 알람: 불러오는 중')
     expect(label(u.last(), 'warn-dirty')).toBe('⚠ 미적용 변경 있음')
+  })
+})
+
+describe('index.ts 배선 (결정 22:24: 창 열기·포커스 → ✓ 지움)', () => {
+  const src = readFileSync(resolve(__dirname, '../src/main/index.ts'), 'utf8')
+  const body = (name: string): string => {
+    const start = src.indexOf(`function ${name}(`)
+    const end = src.indexOf('\n}\n', start)
+    return src.slice(start, end)
+  }
+  it('createWindow: 창의 focus 이벤트와 새로 열 때 onSettingsShown', () => {
+    const cw = body('createWindow')
+    expect(cw).toContain("win.on('focus', () => trayCtl?.onSettingsShown())")
+    expect(cw).toMatch(/\n\s*trayCtl\?\.onSettingsShown\(\) \/\/ 창을 새로 엶/)
+  })
+  it('showSettingsWindow: 이미 있는 창을 앞으로 가져올 때도 onSettingsShown, 새 타이머 없음', () => {
+    const sw = body('showSettingsWindow')
+    expect(sw).toContain('trayCtl?.onSettingsShown()')
+    expect(src).not.toMatch(/onSettingsShown[\s\S]{0,80}setInterval|setInterval[\s\S]{0,80}onSettingsShown/)
   })
 })
 

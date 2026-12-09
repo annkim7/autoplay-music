@@ -97,6 +97,13 @@ export class TrayActionQueue {
     return waiting ? 'queued' : 'started'
   }
 
+  /** ✓ 결과(done)만 지움(설정 창을 열거나 포커스했을 때). ⚠ notice·seq는 그대로. 지울 것이 없으면 다시 그리지 않음 */
+  clearDone(): void {
+    if (this.#done === undefined) return
+    this.#done = undefined
+    this.#d.onChange()
+  }
+
   /** 앱 종료가 결정됨: 대기 동작을 버림(실행 중인 것은 그대로 끝남) */
   clear(): void {
     if (this.#pending.length === 0) return

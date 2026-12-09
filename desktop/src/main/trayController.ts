@@ -88,8 +88,8 @@ export class TrayController {
   #applied: NextAlarmInput[] = []
   /** 등록된 시작 예약 라벨이 하나 이상 있음(a: dirty 경고 숨김 판단) */
   #hasApplied = false
-  /** 지금 쓰기 세션이 Tray 자신이 시작한 것(재생 ①·정지 ①)인지 — 대기 이유를 "앞선 메뉴 막대 동작"으로 */
-  #ownSession = false
+  /** 지금 쓰기 세션을 Tray 자신이 시작했으면 그 종류(재생 테스트 test·정지 ① stop), 아니면 undefined */
+  #ownSession: 'test' | 'stop' | undefined
   #statusKnown = false
   #stopIds: string[] = []
   #base: string | undefined
@@ -138,6 +138,15 @@ export class TrayController {
     if (this.#timer !== undefined) this.#timers.clearTimeout(this.#timer)
     this.#timer = undefined
     this.#queue.dispose()
+  }
+
+  /**
+   * 설정 창을 열거나 앞으로 가져왔거나 창이 포커스를 받음(남경 님 결정 22:24): ✓ 결과 줄을 지웁니다.
+   * 같은 상태(done)라 Tray 메뉴와 설정 창의 "메뉴 막대: ✓ …"가 함께 사라집니다. ⚠ 알림(notice)은 그대로.
+   */
+  onSettingsShown(): void {
+    if (this.#disposed) return
+    this.#queue.clearDone()
   }
 
   /** 앱 종료가 결정됨(quitGuard onQuitDecided): 대기 동작 버림 */
@@ -221,13 +230,18 @@ export class TrayController {
   }
 
   /**
-   * 대기 이유(남경 님 결정 19:51·20:09). 우선순위:
-   * 1. 설정 창이 시작한 쓰기 세션이 진행 중 → 그 종류(apply·save·test). 재생 정지(stop)·모르는 종류는 unknown
-   * 2. 그 밖(Tray 자신이 시작한 세션이거나, 앞선 Tray 동작 실행 중, 대기열이 다음 동작으로 넘어가는 순간) → tray
+   * 대기 이유(남경 님 결정 19:51·20:09·22:24). 우선순위:
+   * 1. 쓰기 세션이 진행 중
+   *    - Tray 자신이 시작한 재생 테스트 세션 → test("재생 테스트가 끝나면", 22:24 결정)
+   *    - Tray 자신이 시작한 정지 세션(정지 ①) → tray("앞선 메뉴 막대 동작이 끝나면", 그대로)
+   *    - 설정 창이 시작한 세션 → 그 종류(apply·save·test). 재생 정지(stop)·모르는 종류는 unknown
+   * 2. 그 밖(앞선 Tray 동작 실행 중 세션 밖 구간, 대기열이 다음 동작으로 넘어가는 순간) → tray
    */
   #waitReason(): WaitReason {
-    if (this.#d.isBusy() && !this.#ownSession) return waitReasonForSession(this.#d.sessionKind?.())
-    return 'tray'
+    if (!this.#d.isBusy()) return 'tray'
+    if (this.#ownSession === 'test') return 'test'
+    if (this.#ownSession === 'stop') return 'tray'
+    return waitReasonForSession(this.#d.sessionKind?.())
   }
 
   /** 결과 문장의 시각(로컬 HH:MM) */
@@ -275,27 +289,32 @@ export class TrayController {
     if (!a) return { notice: '재생하지 못함: 알람을 찾지 못했습니다' }
     // 세션 확인과 testPlay 시작은 같은 tick(WriteFlow는 첫 await 전에 running을 세움)
     if (this.#d.isBusy()) return 'busy'
-    const r = await this.#own(() => this.#d.testPlay(toAlarmInput(a)))
+    const r = await this.#own('test', () => this.#d.testPlay(toAlarmInput(a)))
     if (!r.ok && r.error.kind === 'busy') return 'busy'
     const why = errText(r)
     // 서버가 재생을 시작했다는 뜻까지만("실행됨"). 실제로 소리가 났는지는 로그 몫
     return why ? { notice: `재생하지 못함: ${why}` } : { done: `${this.#hhmm()} 재생 실행됨: ${a.name.trim() || a.id}` }
   }
 
-  /** Tray가 시작한 쓰기 세션 구간 표시(대기 이유 판단용). 세션 시작과 같은 tick에서 켭니다 */
-  async #own<T>(fn: () => Promise<T>): Promise<T> {
-    this.#ownSession = true
+  /**
+   * Tray가 시작한 쓰기 세션 구간과 그 종류(대기 이유 판단용). 세션 시작과 같은 tick에서 켭니다.
+   * 보장: 호출자의 `isBusy()` 확인 → 여기서 켬 → `fn()` → `WriteFlow.#exclusive`가 running·kind를 세움까지 await가
+   * 하나도 없습니다(writeFlow.ts `#exclusive` 첫 줄들, index.ts의 testPlay/testStop은 flow를 바로 부름). 그래서 "켰는데
+   * 다른 세션이 끼어들어 busy"인 순간이 없습니다. 주입하는 testPlay/testStop 앞에 await를 넣으면 이 보장이 깨집니다.
+   */
+  async #own<T>(kind: 'test' | 'stop', fn: () => Promise<T>): Promise<T> {
+    this.#ownSession = kind
     try {
       return await fn()
     } finally {
-      this.#ownSession = false
+      this.#ownSession = undefined
     }
   }
 
   async #stop(): Promise<ActionOutcome> {
     if (this.#d.isBusy()) return 'busy'
     // ① 재생 테스트 탭 (/api/stop). 사이드카가 없으면 실패하지만 ②는 계속
-    const r1 = await this.#own(() => this.#d.testStop())
+    const r1 = await this.#own('stop', () => this.#d.testStop())
     if (!r1.ok && r1.error.kind === 'busy') return 'busy'
     const notes: string[] = []
     const why1 = errText(r1)

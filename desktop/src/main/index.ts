@@ -90,6 +90,9 @@ function createWindow(): void {
   win.once('ready-to-show', () => {
     win.show()
   })
+  // 남경 님 결정 22:24: 설정 창을 열거나 포커스하면 ✓ 결과 줄을 지움(Tray·설정 창 같은 상태). 새 타이머 없음
+  win.on('focus', () => trayCtl?.onSettingsShown())
+  trayCtl?.onSettingsShown() // 창을 새로 엶
   if (devServerUrl) {
     void win.loadURL(devServerUrl)
   } else {
@@ -103,6 +106,8 @@ function showSettingsWindow(): void {
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()
+    // 이미 포커스된 창이면 focus 이벤트가 다시 오지 않을 수 있어 직접도 지움(남경 님 결정 22:24)
+    trayCtl?.onSettingsShown()
     return
   }
   createWindow()
