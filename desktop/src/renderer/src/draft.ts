@@ -6,7 +6,9 @@
  * - 의미 검증(시간 형식·요일·볼륨 범위 등)은 서버가 합니다. 여기서는 입력을 모으고 바뀌었는지만 봅니다.
  * - 이 파일에는 복사본 확인 값(서버 409용 키)을 만드는 코드가 없습니다. 그 확인은 main의 네이티브 대화상자만 합니다(S15).
  */
+import { NO_ALARMS_MESSAGE } from '../../shared/schema'
 import type { AlarmInput, AlarmView, ConfigView } from '../../shared/schema'
+import type { TrayStateView } from '../../shared/tray'
 import type { SettingsDraftPayload } from '../../preload/api'
 
 export interface DraftAlarm extends AlarmInput {
@@ -81,6 +83,20 @@ export function toggleDay(days: string, c: string): string {
   return DAYS.split('')
     .filter((x) => set.has(x))
     .join('')
+}
+
+/**
+ * 저장(초안)·저장하고 적용을 막는 이유(Q-M5-5 → 가). 알람이 0개면 main 검증과 같은 문장을 버튼 옆에 보여 줍니다.
+ * 재생 테스트·재생 정지 버튼에는 쓰지 않습니다(알람 수와 무관). main 검증은 그대로 둡니다(이중).
+ */
+export function emptyDraftReason(d: Pick<Draft, 'alarms'> | undefined): string | undefined {
+  return d && d.alarms.length === 0 ? NO_ALARMS_MESSAGE : undefined
+}
+
+/** Tray와 같은 기준(등록된 예약)의 다음 알람 문구. 폼의 "초안"과 구분해 "적용됨:"으로 시작합니다 */
+export function appliedNextText(t: Pick<TrayStateView, 'nextAlarm'> | undefined): string {
+  if (!t) return '적용됨: 불러오는 중'
+  return t.nextAlarm ? `적용됨: ${t.nextAlarm}` : '적용됨: 다음 알람 없음'
 }
 
 export interface DraftStatus {

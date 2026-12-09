@@ -82,6 +82,33 @@ describe('S7: 자식 프로세스 경로 제한 (eslint.config.mjs)', () => {
   })
 })
 
+describe('M5: 로그인 항목 API는 src/main/loginItem.ts에서만 (eslint.config.mjs LOGIN_SYNTAX)', () => {
+  const loginCases: Array<[string, string]> = [
+    ['app.setLoginItemSettings()', "import { app } from 'electron'\napp.setLoginItemSettings({ openAtLogin: true })\n"],
+    ['app.getLoginItemSettings()', "import { app } from 'electron'\nexport const s = app.getLoginItemSettings()\n"],
+    ["app['setLoginItemSettings']", "import { app } from 'electron'\napp['setLoginItemSettings']({ openAtLogin: true })\n"],
+    ['구조 분해', "import { app } from 'electron'\nconst { setLoginItemSettings: s } = app\ns({ openAtLogin: true })\n"],
+  ]
+  for (const file of ['src/main/index.ts', 'src/main/other.ts', 'src/main/proc.ts', 'src/preload/index.ts', 'test/x.test.ts']) {
+    it.each(loginCases)(`${file}: %s → lint 오류`, async (_label, code) => {
+      expect(hasRestricted(await ruleIds(code, file))).toBe(true)
+    })
+  }
+
+  it.each(loginCases)('src/main/loginItem.ts는 예외: %s → 오류 없음', async (_label, code) => {
+    expect((await ruleIds(code, 'src/main/loginItem.ts')).filter((id) => restricted.includes(id))).toEqual([])
+  })
+
+  it.each(processCases.slice(0, 3))('src/main/loginItem.ts에도 S7은 그대로: %s → lint 오류', async (_label, code) => {
+    expect(hasRestricted(await ruleIds(code, 'src/main/loginItem.ts'))).toBe(true)
+  })
+
+  it('가짜 객체의 속성 정의(테스트용)는 막지 않음', async () => {
+    const code = 'export const api = { setLoginItemSettings: (s: { openAtLogin: boolean }) => void s }\n'
+    expect((await ruleIds(code, 'test/x.test.ts')).filter((id) => restricted.includes(id))).toEqual([])
+  })
+})
+
 describe('S7: 인라인 설정 주석으로 제한 규칙을 끄지 않음', () => {
   // eslint-disable과 /* eslint 규칙: "off" */ 모두 allowInlineConfig: false로 무시하고 다시 lint합니다.
   const strict = new ESLint({ cwd: root, allowInlineConfig: false })

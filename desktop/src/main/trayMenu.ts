@@ -1,15 +1,18 @@
 /**
  * Tray 메뉴 템플릿 (ADR-0003 1·3절, M5). 순수 함수: electron을 import하지 않고 데이터만 돌려줍니다.
- * Electron `Menu.buildFromTemplate`로 바꾸는 일과 `action` 처리는 Tray 연결 단계(결정 대기, #45)에서 합니다.
+ * Electron 메뉴로 바꾸는 얇은 어댑터는 trayElectron.ts, 동작 처리는 trayController.ts입니다.
  *
- * - "다음 알람"은 **적용된 값** 기준입니다. 그래서 문구 끝에 "(적용됨)"을 붙여 폼의 "초안"과 구분합니다(ADR-0003 3절).
- *   `next`를 어떤 값으로 계산할지(적용된 값의 출처)는 호출자가 정합니다.
+ * - "다음 알람"은 **적용된 값**(등록된 예약, Q-M5-1 B) 기준입니다. 문구 끝에 "(적용됨)"을 붙여 폼의 "초안"과 구분합니다.
+ *   등록된 예약을 아직 한 번도 받지 못했으면 "다음 알람: 불러오는 중", 받았는데 없으면 "적용된 알람 없음".
  * - dirty: "⚠ 미적용 변경 있음"(정보 항목). broken: id마다 "⚠ 예약 누락: <id>", 누르면 설정 창 열기.
  * - `live-readonly`: 재생·정지 모두 비활성 + 이유 항목(S19, ADR-0003 1절). spawnChild의 jazz.sh 거부와 별개입니다.
- * - 사이드카 미준비: 재생(`POST /api/test`)만 비활성. 정지 ②(`jazz.sh stop <id>`)는 사이드카 없이도 됩니다.
- * - 알람이 0개일 때 재생을 비활성으로 할지는 결정 대기라 여기서는 정하지 않습니다(빈 하위 메뉴).
+ * - 사이드카 미준비: 재생(`POST /api/test`)만 비활성. 정지는 켜 두지만 ①(`/api/stop`)은 실패하고 ②만 동작합니다.
+ * - 재생할 알람이 0개면 "지금 재생"을 비활성(Q-M5-5 → 가와 같은 방향: 할 수 없는 동작은 끔).
+ * - 적용 중(쓰기 세션)에도 재생·정지는 누를 수 있고(Q-M5-4 → 나), 대기 중인 동작은 "⏳ 적용이 끝나면 실행됩니다"
+ *   아래에 보여 줍니다.
  * 문구는 test/trayMenu.test.ts 스냅샷이 고정합니다.
  */
+import type { PendingTrayAction } from '../shared/tray'
 import { formatNextAlarm } from './nextAlarm'
 import type { NextAlarm } from './nextAlarm'
 import type { Mode } from './proc'
@@ -40,17 +43,24 @@ export interface TrayState {
   readonly sidecarReady: boolean
   /** 적용된 값으로 계산한 다음 알람. 없으면 null */
   readonly next: NextAlarm | null
+  /** 등록된 예약을 아직 한 번도 받지 못함(기본 false = 받았음) */
+  readonly loading?: boolean
   /** 저장했지만 아직 적용하지 않은 변경 (`/api/config`의 dirty) */
   readonly dirty: boolean
   /** `/api/config`의 launchd_broken */
   readonly launchdBroken: readonly string[]
   /** "지금 재생" 하위 메뉴에 보일 알람 */
   readonly playable: readonly TrayPlayable[]
+  /** 적용이 끝나기를 기다리는 동작 */
+  readonly pending?: readonly PendingTrayAction[]
+  /** 마지막 동작 결과 중 알릴 것 */
+  readonly notice?: string
 }
 
 export const TRAY_TEXT = {
   nextPrefix: '다음 알람: ',
   appliedSuffix: ' (적용됨)',
+  loading: '다음 알람: 불러오는 중',
   noApplied: '적용된 알람 없음',
   dirty: '⚠ 미적용 변경 있음',
   brokenPrefix: '⚠ 예약 누락: ',
@@ -58,6 +68,10 @@ export const TRAY_TEXT = {
   stop: '■ 정지',
   readonlyReason: '읽기 전용 모드라 재생·정지를 쓸 수 없음',
   sidecarReason: '설정 서버 준비 중이라 재생할 수 없음',
+  pendingHeader: '⏳ 적용이 끝나면 실행됩니다',
+  pendingPlay: '    ▶ 재생: ',
+  pendingStop: '    ■ 정지',
+  noticePrefix: '⚠ ',
   openSettings: '설정 열기',
   quit: '종료',
 } as const
@@ -66,13 +80,17 @@ const sep = (id: string): TrayItem => ({ id, label: '', enabled: true, type: 'se
 
 export function buildTrayMenu(s: TrayState): TrayItem[] {
   const readOnly = s.mode === 'live-readonly'
-  const playEnabled = !readOnly && s.sidecarReady
+  const playEnabled = !readOnly && s.sidecarReady && s.playable.length > 0
   const stopEnabled = !readOnly
   const items: TrayItem[] = []
 
   items.push({
     id: 'next-alarm',
-    label: s.next ? `${TRAY_TEXT.nextPrefix}${formatNextAlarm(s.next)}${TRAY_TEXT.appliedSuffix}` : TRAY_TEXT.noApplied,
+    label: s.next
+      ? `${TRAY_TEXT.nextPrefix}${formatNextAlarm(s.next)}${TRAY_TEXT.appliedSuffix}`
+      : s.loading
+        ? TRAY_TEXT.loading
+        : TRAY_TEXT.noApplied,
     enabled: false,
   })
   if (s.dirty) items.push({ id: 'warn-dirty', label: TRAY_TEXT.dirty, enabled: false })
@@ -81,21 +99,38 @@ export function buildTrayMenu(s: TrayState): TrayItem[] {
   }
 
   items.push(sep('sep-1'))
-  items.push({
-    id: 'play',
-    label: TRAY_TEXT.play,
-    enabled: playEnabled,
-    type: 'submenu',
-    submenu: s.playable.map((a) => ({
-      id: `play:${a.id}`,
-      label: a.name.trim() || a.id,
-      enabled: playEnabled,
-      action: { kind: 'play', alarmId: a.id } as const,
-    })),
-  })
+  items.push(
+    s.playable.length === 0
+      ? { id: 'play', label: TRAY_TEXT.play, enabled: false } // 빈 하위 메뉴 대신 비활성 항목
+      : {
+          id: 'play',
+          label: TRAY_TEXT.play,
+          enabled: playEnabled,
+          type: 'submenu',
+          submenu: s.playable.map((a) => ({
+            id: `play:${a.id}`,
+            label: a.name.trim() || a.id,
+            enabled: playEnabled,
+            action: { kind: 'play', alarmId: a.id } as const,
+          })),
+        },
+  )
   items.push({ id: 'stop', label: TRAY_TEXT.stop, enabled: stopEnabled, action: { kind: 'stop' } })
   if (readOnly) items.push({ id: 'play-stop-reason', label: TRAY_TEXT.readonlyReason, enabled: false })
   else if (!s.sidecarReady) items.push({ id: 'play-reason', label: TRAY_TEXT.sidecarReason, enabled: false })
+
+  const pending = readOnly ? [] : (s.pending ?? [])
+  if (pending.length > 0) {
+    items.push({ id: 'pending', label: TRAY_TEXT.pendingHeader, enabled: false })
+    pending.forEach((a, i) => {
+      items.push({
+        id: `pending:${i}`,
+        label: a.kind === 'play' ? `${TRAY_TEXT.pendingPlay}${a.label}` : TRAY_TEXT.pendingStop,
+        enabled: false,
+      })
+    })
+  }
+  if (s.notice) items.push({ id: 'notice', label: `${TRAY_TEXT.noticePrefix}${s.notice}`, enabled: false })
 
   items.push(sep('sep-2'))
   items.push({ id: 'open-settings', label: TRAY_TEXT.openSettings, enabled: true, action: { kind: 'open-settings' } })

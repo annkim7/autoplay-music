@@ -12,6 +12,8 @@
 import type { IpcMainInvokeEvent } from 'electron'
 import { IPC } from '../shared/ipc'
 import type { ApiResult, AppStateView, ConfigView, PostView, StatusView } from '../shared/schema'
+import { parseAppSettingsPatch } from '../shared/tray'
+import type { AppSettings, AppSettingsView, SetAppSettingsResult, TrayStateView } from '../shared/tray'
 
 export interface IpcRegistrar {
   handle(channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void
@@ -28,6 +30,12 @@ export interface IpcDeps {
   testPlay(alarm: unknown): Promise<ApiResult<PostView>>
   testStop(): Promise<ApiResult<PostView>>
   setDraftDirty(dirty: boolean): void
+  /** M5: Tray 상태(경로 없음) */
+  getTrayState(): TrayStateView
+  /** M5: 앱 설정 */
+  getAppSettings(): AppSettingsView
+  /** M5: 검증을 통과한 변경만 넘어옴. 저장 실패는 예외 → 결과의 error */
+  setAppSettings(patch: Partial<AppSettings>): AppSettingsView
 }
 
 export function registerIpc(ipc: IpcRegistrar, deps: IpcDeps): void {
@@ -51,6 +59,22 @@ export function registerIpc(ipc: IpcRegistrar, deps: IpcDeps): void {
     guard(1, ([d]) => {
       if (typeof d !== 'boolean') throw new Error('IPC rejected: setDraftDirty needs a boolean')
       deps.setDraftDirty(d)
+    }),
+  )
+  ipc.handle(IPC.getTrayState, guard(0, () => deps.getTrayState()))
+  ipc.handle(IPC.getAppSettings, guard(0, () => deps.getAppSettings()))
+  ipc.handle(
+    IPC.setAppSettings,
+    guard(1, ([p]): SetAppSettingsResult => {
+      // payload는 main이 엄격하게 검증(객체, 아는 키, 불리언만). 어긋나면 아무것도 바꾸지 않음
+      const parsed = parseAppSettingsPatch(p)
+      if (!parsed.ok) return { ok: false, error: parsed.error }
+      try {
+        return { ok: true, value: deps.setAppSettings(parsed.value) }
+      } catch {
+        // 예외 문구(경로가 들어 있을 수 있음)는 renderer로 보내지 않습니다
+        return { ok: false, error: '앱 설정을 저장하지 못했습니다' }
+      }
     }),
   )
 }

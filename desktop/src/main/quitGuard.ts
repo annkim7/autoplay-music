@@ -90,6 +90,11 @@ export interface QuitDeps {
   readonly draft: Pick<DraftGuard, 'ensureDiscardOk'>
   /** "적용 중입니다 — 그래도 종료할까요?" 기본은 wait */
   readonly confirmQuitWhileBusy: () => Promise<BusyQuitChoice>
+  /**
+   * 종료가 결정된 때(미저장 확인을 통과한 직후, "적용 중" 확인보다 먼저). 기다리기를 골라도 이미 종료 쪽이므로
+   * Tray 대기 동작을 여기서 버립니다(M5, Q-M5-4). 미저장 확인에서 취소하면 부르지 않습니다.
+   */
+  readonly onQuitDecided?: () => void
   /** 정지 직전(헬스체크 멈춤 등) */
   readonly beforeStop?: () => void
   /** 실제 종료(app.quit). 이때의 before-quit은 통과시킴 */
@@ -130,6 +135,11 @@ export class QuitController {
     if (!discardOk) {
       this.#phase = 'idle' // 종료 취소. 아무것도 멈추지 않았음
       return
+    }
+    try {
+      this.#d.onQuitDecided?.()
+    } catch {
+      // 종료 흐름은 계속
     }
     const mgr = this.#d.mgr()
     if (!mgr) return this.#finish()

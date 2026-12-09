@@ -1,6 +1,6 @@
 /**
  * Tray "다음 알람" 계산 (ADR-0003 2절, M5). 순수 함수: electron·fs를 쓰지 않고, 입력은 이미 정리된 알람 목록입니다.
- * 어떤 값(적용된 값)을 넘길지는 호출자가 정합니다(결정 대기, #45).
+ * 입력은 호출자가 만듭니다. 앱에서는 등록된 예약(`/api/status` agent, Q-M5-1 B)으로 만든 "적용된 값"입니다(agentSchedule.ts).
  *
  * 규칙 (test/nextAlarm.test.ts가 고정)
  * - 후보: `enabled === true`, `start`가 `HH:MM`(서버 TIME_RE, jazz_settings.py:36), `days`가 비어 있지 않고

@@ -16,12 +16,19 @@ export const IPC = {
   testPlay: 'jazz:test-play',
   testStop: 'jazz:test-stop',
   setDraftDirty: 'app:set-draft-dirty',
+  /** M5: Tray 상태(적용됨 기준 다음 알람·dirty·broken·대기 동작) */
+  getTrayState: 'app:get-tray-state',
+  /** M5: 앱 설정 3개(로그인 항목·Tray 전용 시작·메뉴 막대 시각) */
+  getAppSettings: 'app:get-settings',
+  setAppSettings: 'app:set-settings',
   /** main → renderer 이벤트 (앱 상태 변경) */
   appStateChanged: 'app:state-changed',
+  /** main → renderer 이벤트 (Tray 상태 변경, M5) */
+  trayStateChanged: 'app:tray-state-changed',
 } as const
 
-export const READ_CHANNELS = [IPC.getVersion, IPC.getConfig, IPC.getStatus, IPC.getAppState] as const
+export const READ_CHANNELS = [IPC.getVersion, IPC.getConfig, IPC.getStatus, IPC.getAppState, IPC.getTrayState, IPC.getAppSettings] as const
 export const WRITE_CHANNELS = [IPC.save, IPC.apply, IPC.testPlay, IPC.testStop] as const
 
-/** renderer가 invoke할 수 있는 채널 (main이 handle하는 목록과 같아야 함) */
-export const INVOKE_CHANNELS = [...READ_CHANNELS, ...WRITE_CHANNELS, IPC.setDraftDirty] as const
+/** renderer가 invoke할 수 있는 채널 (main이 handle하는 목록과 같아야 함). 앱 설정 쓰기는 사이드카 쓰기가 아니라 따로 둠 */
+export const INVOKE_CHANNELS = [...READ_CHANNELS, ...WRITE_CHANNELS, IPC.setDraftDirty, IPC.setAppSettings] as const

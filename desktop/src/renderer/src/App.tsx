@@ -9,8 +9,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ApiResult, AppStateView, ConfigView, PostView, StatusView } from '../../shared/schema'
+import type { AppSettings, AppSettingsView, TrayStateView } from '../../shared/tray'
 import { banners } from './banners'
-import { DAYS, draftFromConfig, draftStatus, isDirty, MAX_ALARMS, newAlarm, toAlarmInput, toggleDay, toPayload } from './draft'
+import {
+  appliedNextText,
+  DAYS,
+  draftFromConfig,
+  draftStatus,
+  emptyDraftReason,
+  isDirty,
+  MAX_ALARMS,
+  newAlarm,
+  toAlarmInput,
+  toggleDay,
+  toPayload,
+} from './draft'
 import type { Draft, DraftAlarm } from './draft'
 
 const DAY_LABEL: Record<string, string> = { M: '월', T: '화', W: '수', R: '목', F: '금', S: '토', U: '일' }
@@ -77,6 +90,27 @@ export function App() {
     return window.jazz.onAppState(setApp)
   }, [])
 
+  // M5: Tray 상태(적용됨 기준 다음 알람)와 앱 설정
+  const [tray, setTray] = useState<TrayStateView | undefined>()
+  const [settings, setSettings] = useState<AppSettingsView | undefined>()
+  const [settingsError, setSettingsError] = useState<string | undefined>()
+  useEffect(() => {
+    void window.jazz.getTrayState().then(setTray)
+    void window.jazz.getAppSettings().then(setSettings)
+    return window.jazz.onTrayState(setTray)
+  }, [])
+
+  async function changeSetting(patch: Partial<AppSettings>) {
+    setSettingsError(undefined)
+    try {
+      const r = await window.jazz.setAppSettings(patch)
+      if (r.ok) setSettings(r.value)
+      else setSettingsError(r.error)
+    } catch {
+      setSettingsError('앱 설정을 저장하지 못했습니다')
+    }
+  }
+
   const ready = app?.sidecar.state === 'ready'
   useEffect(() => {
     if (ready) refresh()
@@ -132,8 +166,12 @@ export function App() {
   const add = () => setDraft((d) => (d.alarms.length < MAX_ALARMS ? { ...d, alarms: [...d.alarms, newAlarm()] } : d))
 
   const busy = working !== undefined
+  // canSave는 재생 테스트·재생 정지에도 씁니다(알람 수와 무관). 알람 0개 규칙은 저장·적용 버튼에만(Q-M5-5)
   const canSave = writes.save && !busy && !!draft
   const canApply = writes.apply && !busy && !!draft
+  const emptyReason = emptyDraftReason(draft)
+  const canStore = canSave && !emptyReason
+  const canStoreApply = canApply && !emptyReason
 
   return (
     <main className="app">
@@ -168,6 +206,9 @@ export function App() {
                 <div className="draft-status">
                   <span className={dirty ? 'tag warn' : 'tag'}>{st.draft}</span>
                   <span className={st.appliedOk ? 'tag ok' : 'tag warn'}>{st.applied}</span>
+                  <span className="tag" title="메뉴 막대 Tray와 같은 기준(실제로 등록된 예약)입니다">
+                    {appliedNextText(tray)}
+                  </span>
                 </div>
                 {draft.skipped > 0 && (
                   <p className="error-text">읽을 수 없는 알람 {draft.skipped}개는 폼에 넣지 못했습니다. 저장하면 이 항목은 사라집니다.</p>
@@ -261,10 +302,11 @@ export function App() {
                   <button type="button" disabled={!canSave} title={writes.save ? undefined : writes.reason} onClick={() => void run('stop', () => window.jazz.testStop(), false)}>
                     재생 정지
                   </button>
+                  {emptyReason && <span className="reason empty-reason">{emptyReason}</span>}
                   <button
                     type="button"
-                    disabled={!canSave}
-                    title={writes.save ? 'alarms.json에만 저장합니다. 실제 예약은 바뀌지 않습니다' : writes.reason}
+                    disabled={!canStore}
+                    title={emptyReason ?? (writes.save ? 'alarms.json에만 저장합니다. 실제 예약은 바뀌지 않습니다' : writes.reason)}
                     onClick={() => void run('save', () => window.jazz.save(toPayload(draft)), true)}
                   >
                     저장(초안)
@@ -272,8 +314,11 @@ export function App() {
                   <button
                     type="button"
                     className="primary"
-                    disabled={!canApply}
-                    title={writes.apply ? '저장한 뒤 실제 예약(launchd·pmset)에 적용합니다. 적용 전에 자동 백업을 만듭니다' : writes.reason}
+                    disabled={!canStoreApply}
+                    title={
+                      emptyReason ??
+                      (writes.apply ? '저장한 뒤 실제 예약(launchd·pmset)에 적용합니다. 적용 전에 자동 백업을 만듭니다' : writes.reason)
+                    }
                     onClick={() => void run('apply', () => window.jazz.apply(toPayload(draft)), true)}
                   >
                     저장하고 적용
@@ -295,6 +340,42 @@ export function App() {
             )
           }
         </ResultView>
+      </section>
+
+      <section className="card">
+        <h2>앱 설정 (메뉴 막대)</h2>
+        <p className="sub">셋 다 처음에는 꺼져 있습니다. 이 앱 자체의 설정이며 알람 예약과는 별개입니다.</p>
+        {settings ? (
+          <div className="app-settings">
+            <label>
+              <input type="checkbox" checked={settings.loginItem} onChange={(e) => void changeSetting({ loginItem: e.target.checked })} />{' '}
+              로그인할 때 자동으로 실행
+              <span className="sub"> — Mac에 로그인하면 이 앱이 메뉴 막대에 뜹니다.</span>
+            </label>
+            {!settings.loginItemReal && (
+              <p className="sub reason">이 실행에서는 실제 로그인 항목을 바꾸지 않습니다(패키징된 앱의 live 모드에서만 바꿉니다).</p>
+            )}
+            <label>
+              <input type="checkbox" checked={settings.trayOnly} onChange={(e) => void changeSetting({ trayOnly: e.target.checked })} />{' '}
+              창 없이 메뉴 막대에서만 시작
+              <span className="sub"> — 다음 실행부터 적용됩니다. 창은 메뉴 막대의 "설정 열기"로 엽니다.</span>
+            </label>
+            <label>
+              <input type="checkbox" checked={settings.showTimeInTray} onChange={(e) => void changeSetting({ showTimeInTray: e.target.checked })} />{' '}
+              메뉴 막대에 다음 알람 시각 표시
+              <span className="sub"> — 음표 옆에 "08:00"처럼 적용된 알람의 시각을 보여 줍니다.</span>
+            </label>
+            {settingsError && <p className="error-text">{settingsError}</p>}
+          </div>
+        ) : (
+          <p className="sub">불러오는 중…</p>
+        )}
+        {tray && tray.pending.length > 0 && (
+          <p className="sub">
+            메뉴 막대 동작 대기 중(적용이 끝나면 실행됩니다): {tray.pending.map((a) => (a.kind === 'play' ? `재생 ${a.label}` : '정지')).join(', ')}
+          </p>
+        )}
+        {tray?.notice && <p className="error-text">메뉴 막대: {tray.notice}</p>}
       </section>
 
       <section className="card">

@@ -244,6 +244,58 @@ describe('QuitController (POST 밖 적용 세션 구간)', () => {
   })
 })
 
+describe('QuitController onQuitDecided (M5: Tray 대기 동작 버리기)', () => {
+  function make(opts: { busy?: boolean; dirty?: boolean; discard?: boolean; choice?: BusyQuitChoice }) {
+    const log: string[] = []
+    const draft = new DraftGuard(async () => (log.push('ask discard'), opts.discard ?? true))
+    draft.setDirty(opts.dirty ?? false)
+    let idle: () => void = () => {}
+    let running = opts.busy ?? false
+    const q = new QuitController({
+      mgr: () => fakeMgr(false),
+      session: () => ({
+        get running() {
+          return running
+        },
+        whenIdle: () => (running ? new Promise<void>((r) => (idle = () => ((running = false), r()))) : Promise.resolve()),
+      }),
+      draft,
+      confirmQuitWhileBusy: async () => (log.push('ask busy'), opts.choice ?? 'wait'),
+      onQuitDecided: () => log.push('decided'),
+      beforeStop: () => log.push('before stop'),
+      quit: () => log.push('quit'),
+    })
+    const ev = { preventDefault: () => {} }
+    return { q, log, ev, endSession: () => idle() }
+  }
+
+  it('미저장 확인에서 취소하면 부르지 않음(대기 동작 유지)', async () => {
+    const t = make({ dirty: true, discard: false })
+    t.q.onBeforeQuit(t.ev)
+    await flush()
+    expect(t.log).toEqual(['ask discard'])
+  })
+
+  it('적용 중 + 기다리기: 묻기 전에 먼저 부름(세션이 끝나 대기 동작이 실행되기 전)', async () => {
+    const t = make({ busy: true, choice: 'wait' })
+    t.q.onBeforeQuit(t.ev)
+    await flush()
+    expect(t.log).toEqual(['decided', 'ask busy'])
+    t.endSession()
+    await flush()
+    await flush()
+    expect(t.log).toEqual(['decided', 'ask busy', 'before stop', 'quit'])
+  })
+
+  it('적용 중이 아니어도 종료 전에 한 번', async () => {
+    const t = make({})
+    t.q.onBeforeQuit(t.ev)
+    await flush()
+    await flush()
+    expect(t.log).toEqual(['decided', 'before stop', 'quit'])
+  })
+})
+
 describe('DraftGuard (창 닫기 전 미저장 확인)', () => {
   it('변경이 없으면 막지 않음, 있으면 막고 물은 뒤 버리면 다시 닫음', async () => {
     let answer = false

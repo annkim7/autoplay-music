@@ -144,6 +144,56 @@ describe('buildTrayMenu 스냅샷', () => {
     `)
   })
 
+  it('M5 2단계: 등록된 예약을 아직 받지 못함', () => {
+    expect(menu({ next: null, loading: true })).toMatchInlineSnapshot(`
+      "[x] 다음 알람: 불러오는 중  #next-alarm
+      ----
+      [ ] ▶ 지금 재생  #play
+          [ ] 아침 재즈 → play(morning)  #play:morning
+          [ ] 수면 재즈 → play(sleep)  #play:sleep
+      [ ] ■ 정지 → stop  #stop
+      ----
+      [ ] 설정 열기 → open-settings  #open-settings
+      [ ] 종료 → quit  #quit"
+    `)
+  })
+
+  it('M5 2단계: 적용 중 대기(재생·정지) + 알림', () => {
+    expect(
+      menu({ pending: [{ kind: 'stop' }, { kind: 'play', alarmId: 'morning', label: '아침 재즈' }], notice: '재생하지 못함: 설정 서버가 준비되지 않았습니다' }),
+    ).toMatchInlineSnapshot(`
+      "[x] 다음 알람: 화 08:00 아침 재즈 (적용됨)  #next-alarm
+      ----
+      [ ] ▶ 지금 재생  #play
+          [ ] 아침 재즈 → play(morning)  #play:morning
+          [ ] 수면 재즈 → play(sleep)  #play:sleep
+      [ ] ■ 정지 → stop  #stop
+      [x] ⏳ 적용이 끝나면 실행됩니다  #pending
+      [x]     ■ 정지  #pending:0
+      [x]     ▶ 재생: 아침 재즈  #pending:1
+      [x] ⚠ 재생하지 못함: 설정 서버가 준비되지 않았습니다  #notice
+      ----
+      [ ] 설정 열기 → open-settings  #open-settings
+      [ ] 종료 → quit  #quit"
+    `)
+  })
+
+  it('M5 2단계: live-readonly에서는 대기 항목을 보이지 않음', () => {
+    expect(menu({ mode: 'live-readonly', pending: [{ kind: 'stop' }] })).not.toContain('적용이 끝나면')
+  })
+
+  it('M5 2단계: 재생할 알람이 0개면 "지금 재생" 비활성', () => {
+    expect(menu({ playable: [] })).toMatchInlineSnapshot(`
+      "[x] 다음 알람: 화 08:00 아침 재즈 (적용됨)  #next-alarm
+      ----
+      [x] ▶ 지금 재생  #play
+      [ ] ■ 정지 → stop  #stop
+      ----
+      [ ] 설정 열기 → open-settings  #open-settings
+      [ ] 종료 → quit  #quit"
+    `)
+  })
+
   it('live는 sandbox와 같은 메뉴', () => {
     expect(menu({ mode: 'live' })).toBe(menu())
   })

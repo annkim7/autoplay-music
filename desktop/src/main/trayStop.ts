@@ -6,7 +6,8 @@
  * - id는 `^[a-z0-9_-]{1,32}$`로 검증합니다(서버 ID_RE jazz_settings.py:37. jazz.sh:21보다 좁음). 어긋나면 실행하지 않고 결과에 남깁니다.
  * - `test`는 정지 ①(`POST /api/stop`)이 처리하므로 여기서는 건너뜁니다(ADR-0003 1절).
  * - `live-readonly`에서는 아무것도 실행하지 않습니다. spawnChild도 이 모드에서 jazz.sh를 거부하므로(S19③) 두 겹입니다.
- * - 정지 대상 id 목록을 어디서 얻을지(state/*.tab 등)는 결정 대기라 이 모듈 밖에서 정합니다(#45).
+ * - 정지 대상 id는 이 모듈 밖에서 정합니다. 결정 Q-M5-1 B: 등록된 예약 라벨의 id ∪ `/api/config` 알람 id
+ *   (`agentSchedule.stopTargetIds`). 설치 폴더의 상태 파일은 읽지 않고, 24시간 판단은 jazz.sh에 맡깁니다.
  *   참고: jazz.sh는 `alarms/<id>.conf`가 없으면 morning 외 id를 stop 전에 exit 1 합니다(jazz.sh:29-37).
  */
 import { isAbsolute, join } from 'node:path'

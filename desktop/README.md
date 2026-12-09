@@ -368,9 +368,9 @@ Playwright가 없으므로 `test/applySmoke.test.ts`가 **실제 sandbox 사이�
 | 브라우저 방식(8765)과 동시 적용 | LOCK이 프로세스마다 따로 | ADR-0001 "감수할 점" 그대로 |
 | 진짜 창에서의 동작(대화상자 모양, 창 닫기, Cmd+Q) | sandbox는 사람이 화면에서 확인함(2026-12-08 21:48–22:15). 네이티브 확인 대화상자 중 Cmd+Q는 대화상자가 닫힐 때까지 보류된 뒤 보통 종료 흐름(① 미저장 초안 → ② 그때도 적용 세션이면 "적용 중" → ③ 종료)으로 처리되는 것을 봄. "적용 중" 대화상자(POST 진행 중, 예: live 관리자 암호 창 대기)는 아직 화면에서 보지 못함 | live 암호 창 대기 중 종료는 M6 실기기 확인, 자동화는 M6 E2E |
 
-## Tray (M5, 초안)
+## Tray (M5)
 
-M5는 두 단계로 나눕니다. **1단계(#45)는 결정과 무관한 순수 모듈**만 만들었고, `index.ts`에 Tray를 연결하지 않았습니다(Dock·`window-all-closed`·IPC `onTrayState`도 그대로).
+M5는 두 단계입니다. **1단계**는 결정과 무관한 순수 모듈, **2단계**는 남경 님 결정(Q-M5-1~5)에 따라 `index.ts`에 Tray·Dock·앱 설정·IPC `onTrayState`를 연결했습니다(#45).
 
 ### 1단계에서 만든 것
 
@@ -391,18 +391,73 @@ M5는 두 단계로 나눕니다. **1단계(#45)는 결정과 무관한 순수 �
 - `trayMenu.test.ts`: 인라인 스냅샷 7개(기본/dirty/broken/dirty+broken/알람 없음/live-readonly/사이드카 미준비). `[x]`는 비활성.
 - `tray.test.ts`: `rejects invalid id`, `play/stop disabled in live-readonly`, `stop uses fakebin only`(sandbox 통합: 임시 dev-home의 `jazz.sh` 복사본을 실제 `spawnChild('sandbox')`로 정지. 모든 spawn의 PATH 첫 항목이 `dev/fakebin`이고 spawnChild를 거쳤는지 스파이로 확인, 가짜 osascript 기록은 24시간 안의 `.tab`이 있는 2개만).
 
-### 결정 대기 (다음 단계)
+### 결정 (2026-12-09, #45 "남경 님 결정")
 
-1. 적용된 값·열린 탭을 어디서 읽을지(`state/applied.json`·`state/*.tab` 직접 vs `/api/status`·`/api/config`만) → `nextAlarm` 입력과 정지 대상 id 목록
-2. 로그인 항목, Tray 전용 시작, Tray 제목에 시각 표시
-3. Tray 아이콘
-4. 적용 중(관리자 암호 창 대기) 재생·정지 동작과 문구
-5. 알람 0개일 때 재생 비활성 여부
+| 질문 | 결정 | 구현 |
+|---|---|---|
+| Q-M5-1 적용된 값·열린 탭 | **B: API만** | 설치 폴더의 상태 파일을 읽지 않고 파일 감시도 없음. 다음 알람은 `/api/status`의 등록된 예약(`<PREFIX><id>.start` + `StartCalendarInterval`)과 `/api/config`의 이름. 정지 ② 대상은 등록된 예약 라벨의 id ∪ config id(`test` 제외), 24시간 판단은 `jazz.sh` |
+| Q-M5-2 앱 설정 | **가: 3개, 모두 기본 꺼짐** | 로그인 시 자동 실행 · 창 없이 시작 · 메뉴 막대에 시각. userData의 `app-settings.json`(쓰기는 FsGuard, 0600) |
+| Q-M5-3 아이콘 | **가: 코드로 만든 음표** | `trayIcon.ts`가 `zlib`으로 16·32px PNG를 만들고 템플릿 이미지로 씀(레포에 바이너리 없음) |
+| Q-M5-4 적용 중 재생·정지 | **나: 대기 후 실행** | `trayActions.ts` (아래 규칙) |
+| Q-M5-5 알람 0개 | **가: 저장·적용 비활성 + 이유** | 버튼 옆 "알람은 하나 이상 있어야 합니다"(main 검증 문구와 같은 상수). Tray의 "지금 재생"도 0개면 비활성 |
 
-결정 후: `index.ts`에 Tray 연결, Dock 숨김/표시, 갱신 시점(분 경계·`powerMonitor`·저장/적용 후·`fs.watch`), IPC `onTrayState`.
+### 구조
+
+```
+index.ts ── Tray·Menu·nativeImage·powerMonitor·app.dock (Electron, 얇게)
+   │  TrayViewPort / DockPort / LoginItemApi
+   ▼
+TrayController (trayController.ts) ── refresh(): GET /api/config + /api/status (기존 프록시)
+   │   ├─ agentSchedule.ts  등록된 예약 → 적용된 알람·정지 대상 id (엄격한 repr 파서)
+   │   ├─ nextAlarm.ts      다음 알람
+   │   ├─ trayMenu.ts       메뉴 템플릿(순수) → trayElectron.ts → Menu.buildFromTemplate
+   │   └─ trayActions.ts    재생·정지 대기열 → WriteFlow.testPlay/testStop(①) + trayStop.ts stopAlarms(②, spawnChild)
+DockController (dock.ts) · AppSettingsStore (appSettings.ts) · loginItem.ts
+```
+
+- 재생 = `/api/test {alarm}`(지금 `/api/config` 값, 기존 쓰기 흐름), 정지 = ① `/api/stop` → ② 알람별 `jazz.sh stop <id>`(`spawnChild`, 대상 폴더는 확인된 사이드카 연결의 base).
+- 정지 ② 대상은 누른 시점에 다시 받고, 받지 못하면 마지막 갱신 때 목록으로 정지하고 메뉴에 알립니다.
+- **범위: `<PREFIX><id>.start|stop` 라벨만.** `/api/status`에 함께 나오는 예전 이름의 예약(`com.user.jazz` 등, `jazz.sh`를 실행하지만 PREFIX가 아님)은 다음 알람·정지 대상에서 뺍니다. agent 텍스트에는 라벨과 시각만 있고 실행 인자(어느 id인지)가 없어 id를 알 수 없고, 이런 예약은 M4 S17에서 "예전 이름의 예약(legacy)"으로 경고한 뒤 첫 적용 때 백업 후 지워지는 대상입니다(`vanishing.ts`). 그 사이 정지는 config id(보통 `morning` 포함)로 보완됩니다.
+- "지금 재생" 목록은 `/api/config`(초안)의 읽을 수 있는 알람 전부(꺼진 알람 포함)입니다. 화면의 "재생 테스트"와 같은 의미(그 알람 값으로 지금 한 번 재생)라 적용·켜짐으로 거르지 않습니다.
+- renderer: `onTrayState`로 "적용됨: 화 08:00 아침 재즈"(폼의 "초안"과 구분), 앱 설정 카드(체크박스 3개), 대기 동작·알림.
+
+### 갱신 시점과 상주
+
+- 갱신: 매 분 경계(`setTimeout`, 다음 분 0초 직후), `powerMonitor`의 `resume`·`unlock-screen`, 저장·적용 성공 직후, 사이드카 상태 변화. 겹친 갱신은 세대 번호로 마지막 것만 반영. 받기에 실패하면 마지막 값을 유지.
+- 창을 모두 닫아도 앱은 Tray로 남고(macOS), **Tray가 실제로 만들어졌을 때만** 창이 0개면 Dock을 숨기고, 창을 열면 보입니다(판단은 창의 `closed`에서). "설정 열기"·두 번째 실행은 창을 만들거나 앞으로.
+- "종료"는 기존 종료 흐름(미저장 확인 → 적용 중 확인, S12) 그대로. "창 없이 시작"이 켜져 있으면 시작할 때 창을 만들지 않습니다(Tray를 못 만들었으면 창을 만듦).
+
+### 적용 중 대기 규칙 (Q-M5-4)
+
+- 쓰기 세션(저장·적용·재생 테스트·정지, 관리자 암호 창 대기 포함) 중에 누르면 메뉴에 "⏳ 적용이 끝나면 실행됩니다"와 대기 동작을 보이고, 세션이 끝나면 실행합니다. 정지 ①·② 모두 대기 후.
+- 같은 동작을 여러 번 → 한 번. 재생 대기 뒤 정지 → 대기 재생은 버리고 정지만. 정지 대기 뒤 재생 → 정지 다음 재생.
+- 적용이 실패·취소돼도 대기 동작은 실행(사람이 따로 누른 동작이고, 실패한 적용은 예약을 바꾸지 않았으므로 의미가 같음).
+- 종료가 결정되면(미저장 확인 통과 직후, `QuitController.onQuitDecided`) 대기 동작은 버립니다. 종료가 취소되면 유지.
+- live-readonly는 대기 없이 비활성(S19). 실행은 한 번에 하나, 세션 확인과 실행 시작은 같은 tick.
+- 표시 문구는 세션 종류(저장·재생 테스트 포함)와 앞선 Tray 동작이 실행 중인 경우에도 같은 "적용이 끝나면 실행됩니다"입니다. 결정 문장("적용 중")보다 넓게 쓰고 있어 **남경 님 확인 사항**입니다(문구를 나눌지, 결정을 "쓰기 세션·대기열"로 넓힐지).
+- "재생 대기 뒤 정지 → 재생 버림"은 **아직 시작하지 않은** 재생에만 적용됩니다. 이미 실행 중인 재생(POST가 나간 뒤)은 취소하지 않고, 끝난 뒤 정지가 실행되므로 탭이 잠깐 열렸다 닫힐 수 있습니다(진행 중 취소는 WriteFlow·사이드카에 취소 계약이 없어 범위 밖).
+
+### 로그인 항목 (모의)
+
+- 실제 API는 `loginItem.ts`의 `RealLoginItemPort`만 부르고, **`app.isPackaged && mode === 'live'`일 때만** 만들어집니다. 그 밖(개발·sandbox·live-readonly·테스트·CI)은 `MemoryLoginItemPort`(메모리 기록만). 읽기 API는 쓰지 않습니다.
+- 시작할 때 설정이 꺼져 있으면 호출 0회. 바뀔 때만 1회.
+- ESLint `LOGIN_SYNTAX`가 로그인 항목 API 멤버 접근을 `loginItem.ts` 밖에서 막습니다(`lint.test.ts`). 실제 포트가 아니면(패키징 전, 또는 패키징된 앱이라도 live-readonly·섞인 상태) 설정 화면에 "이 실행에서는 실제 로그인 항목을 바꾸지 않습니다(패키징된 앱의 live 모드에서만 바꿉니다)"를 보여 줍니다. 모드는 사이드카·프록시와 같은 실제 모드(`plan.effectiveMode`)입니다.
+
+### 2단계 테스트
+
+`agentSchedule.test.ts`(repr 표 27행 + 매핑), `loginItem.test.ts`(모드×패키징 별 실제 호출 0/1회), `appSettings.test.ts`(기본값·깨진 파일·FsGuard·0600·엄격한 변경), `trayIcon.test.ts`(PNG 서명·크기·투명·결정적), `trayActions.test.ts`(대기 규칙), `trayController.test.ts`(적용된 값 기준·겹친 갱신·타이머·정지 ② 대상·Electron 템플릿 변환), `dock.test.ts`, `quitGuard.test.ts`(onQuitDecided), `ipcHandlers.test.ts`(새 채널·엄격 검증), `draftTray.test.ts`(0개 이유), `trayMenu.test.ts`(대기·알림·불러오는 중·0개 스냅샷).
+
+### 수동 확인 (남경 님 화면, sandbox)
+
+1. `python3 dev/prepare_dev_home.py` 후 앱 실행 → 메뉴 막대에 음표(라이트/다크 둘 다), 메뉴에 "다음 알람: 불러오는 중" → 잠시 뒤 "적용된 알람 없음"(sandbox는 적용 전).
+2. 설정 창에서 저장하고 적용 → 메뉴가 "다음 알람: … (적용됨)"으로 바뀜. 폼만 고치고 저장하면 "⚠ 미적용 변경 있음".
+3. 앱 설정의 "메뉴 막대에 시각 표시"를 켜면 음표 옆에 "08:00", 끄면 사라짐.
+4. 창을 닫으면 Dock 아이콘이 사라지고 메뉴의 "설정 열기"로 다시 열면 Dock이 돌아옴. "종료"는 기존 확인 흐름.
+5. 적용 중(확인 대화상자가 떠 있을 때) 정지를 누르면 "⏳ 적용이 끝나면 실행됩니다" → 대화상자를 닫은 뒤 실행(`.dev-home/calls.log`).
+6. "창 없이 시작"을 켜고 다시 실행 → 창 없이 메뉴 막대만.
 
 ## 다음 마일스톤
 
-- **M5:** 위 "결정 대기" 후 Tray 연결
+- **M5:** 남경 님 화면 확인(위 수동 확인), 리뷰 반영
 - **M6:** 실제 Electron E2E(Playwright), 실기기 확인
 - 전체 계획은 [결정 기록과 마일스톤](../docs/desktop/decisions.md)

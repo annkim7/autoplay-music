@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import { IPC } from '../shared/ipc'
 import type { ApiResult, AppStateView, ConfigView, PostView, StatusView } from '../shared/schema'
+import type { AppSettingsView, SetAppSettingsResult, TrayStateView } from '../shared/tray'
 import type { JazzApi } from './api'
 
 // sandbox: true preload. ipcRenderer 자체는 노출하지 않고, 정해진 함수만 넘깁니다.
@@ -24,6 +25,16 @@ const api: JazzApi = {
   testPlay: (a) => ipcRenderer.invoke(IPC.testPlay, a) as Promise<ApiResult<PostView>>,
   testStop: () => ipcRenderer.invoke(IPC.testStop) as Promise<ApiResult<PostView>>,
   setDraftDirty: (dirty) => ipcRenderer.invoke(IPC.setDraftDirty, dirty) as Promise<void>,
+  getTrayState: () => ipcRenderer.invoke(IPC.getTrayState) as Promise<TrayStateView>,
+  onTrayState: (cb) => {
+    const listener = (_e: IpcRendererEvent, s: TrayStateView): void => cb(s)
+    ipcRenderer.on(IPC.trayStateChanged, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC.trayStateChanged, listener)
+    }
+  },
+  getAppSettings: () => ipcRenderer.invoke(IPC.getAppSettings) as Promise<AppSettingsView>,
+  setAppSettings: (patch) => ipcRenderer.invoke(IPC.setAppSettings, patch) as Promise<SetAppSettingsResult>,
 }
 
 contextBridge.exposeInMainWorld('jazz', api)

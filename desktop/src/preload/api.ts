@@ -9,6 +9,7 @@
  * renderer는 이 함수들만 쓰고 fetch·포트·토큰을 모릅니다(S22).
  */
 import type { AlarmInput, ApiResult, AppStateView, ConfigView, PostView, SettingsInput, StatusView } from '../shared/schema'
+import type { AppSettings, AppSettingsView, SetAppSettingsResult, TrayStateView } from '../shared/tray'
 
 /** renderer가 보내는 설정. main이 다시 검증합니다(wake_lead_min은 숫자 문자열도 허용) */
 export type SettingsDraftPayload = Omit<SettingsInput, 'wake_lead_min'> & { readonly wake_lead_min: number | string }
@@ -33,4 +34,12 @@ export interface JazzApi {
   testStop(): Promise<ApiResult<PostView>>
   /** 폼 초안에 저장하지 않은 변경이 있는지 */
   setDraftDirty(dirty: boolean): Promise<void>
+  /** M5: Tray 상태(적용됨 기준 다음 알람·dirty·broken·대기 동작) */
+  getTrayState(): Promise<TrayStateView>
+  /** M5: Tray 상태가 바뀔 때마다 부름. 돌려받은 함수로 구독 해제 */
+  onTrayState(cb: (s: TrayStateView) => void): () => void
+  /** M5: 앱 설정 3개 + 로그인 항목을 실제로 바꾸는지 */
+  getAppSettings(): Promise<AppSettingsView>
+  /** M5: 앱 설정 바꾸기(main이 검증·저장) */
+  setAppSettings(patch: Partial<AppSettings>): Promise<SetAppSettingsResult>
 }

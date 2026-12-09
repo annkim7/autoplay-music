@@ -11,7 +11,7 @@ const rendererFileUrl = 'file:///app/out/renderer/index.html'
 
 type Handler = (e: IpcMainInvokeEvent, ...args: unknown[]) => unknown
 
-function setup() {
+function setup(opts: { failSave?: boolean } = {}) {
   const handlers = new Map<string, Handler>()
   const calls: Array<[string, ...unknown[]]> = []
   const nr = { ok: false as const, error: { kind: 'not-ready' as const, message: '' } }
@@ -28,6 +28,13 @@ function setup() {
       testPlay: async (a) => (calls.push(['testPlay', a]), nr),
       testStop: async () => (calls.push(['testStop']), nr),
       setDraftDirty: (d) => void calls.push(['dirty', d]),
+      getTrayState: () => (calls.push(['tray']), { known: false, dirty: false, launchdBroken: [], pending: [] }),
+      getAppSettings: () => (calls.push(['settings']), { loginItem: false, trayOnly: false, showTimeInTray: false, loginItemReal: false }),
+      setAppSettings: (p) => {
+        calls.push(['setSettings', p])
+        if (opts.failSave) throw new Error('/secret/path/app-settings.json: EACCES')
+        return { loginItem: false, trayOnly: false, showTimeInTray: false, ...p, loginItemReal: false }
+      },
     },
   )
   const ev = (url: string | undefined) => ({ senderFrame: url === undefined ? null : { url } }) as unknown as IpcMainInvokeEvent
@@ -93,10 +100,53 @@ describe('registerIpc', () => {
       'testPlay',
       'testStop',
       'setDraftDirty',
+      'getTrayState',
+      'onTrayState',
+      'getAppSettings',
+      'setAppSettings',
     ])
     // 이벤트 콜백에 IpcRendererEvent를 넘기지 않음
     expect(src).toContain('cb(s)')
+    expect(src).not.toMatch(/cb\(_e/)
     // renderer·preload는 복사본 확인 값을 만들지 않음(S15: main의 네이티브 확인만)
     expect(src).not.toContain('confirm_copy')
+  })
+
+  it('M5: Tray 상태·앱 설정 채널. 앱 설정 쓰기는 사이드카 쓰기 목록(WRITE_CHANNELS)에 넣지 않음', async () => {
+    const { handlers, calls, ev } = setup()
+    const ok = ev(rendererFileUrl)
+    expect(WRITE_CHANNELS).not.toContain(IPC.setAppSettings)
+    expect(INVOKE_CHANNELS).toContain(IPC.setAppSettings)
+    expect(await handlers.get(IPC.getTrayState)?.(ok)).toMatchObject({ known: false, pending: [] })
+    expect(await handlers.get(IPC.getAppSettings)?.(ok)).toMatchObject({ loginItem: false, loginItemReal: false })
+    expect(() => handlers.get(IPC.getTrayState)?.(ok, 1)).toThrow(/wrong number/)
+    expect(calls.map((c) => c[0])).toStrictEqual(['tray', 'settings'])
+  })
+
+  it.each<[string, unknown]>([
+    ['객체 아님', 'loginItem'],
+    ['배열', [true]],
+    ['null', null],
+    ['빈 객체', {}],
+    ['모르는 키', { loginItem: true, evil: 1 }],
+    ['불리언이 아닌 값', { loginItem: 'true' }],
+    ['숫자 값', { trayOnly: 1 }],
+  ])('M5: setAppSettings는 main이 엄격하게 검증하고 어긋나면 아무것도 부르지 않음: %s', async (_n, payload) => {
+    const { handlers, calls, ev } = setup()
+    const r = (await handlers.get(IPC.setAppSettings)?.(ev(rendererFileUrl), payload)) as { ok: boolean }
+    expect(r.ok).toBe(false)
+    expect(calls).toStrictEqual([])
+  })
+
+  it('M5: setAppSettings는 아는 키·불리언만 넘기고, 저장 실패 문구(경로)는 renderer로 보내지 않음', async () => {
+    const good = setup()
+    const r = await good.handlers.get(IPC.setAppSettings)?.(good.ev(rendererFileUrl), { showTimeInTray: true })
+    expect(r).toStrictEqual({ ok: true, value: { loginItem: false, trayOnly: false, showTimeInTray: true, loginItemReal: false } })
+    expect(good.calls).toStrictEqual([['setSettings', { showTimeInTray: true }]])
+
+    const bad = setup({ failSave: true })
+    const r2 = await bad.handlers.get(IPC.setAppSettings)?.(bad.ev(rendererFileUrl), { trayOnly: true })
+    expect(r2).toStrictEqual({ ok: false, error: '앱 설정을 저장하지 못했습니다' })
+    expect(JSON.stringify(r2)).not.toContain('/secret')
   })
 })

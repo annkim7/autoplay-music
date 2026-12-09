@@ -164,3 +164,13 @@ button.primary {
 .outcome.error {
   border-color: #e5484d88;
 }
+/* M5: 앱 설정 카드, 알람 0개 이유 */
+.app-settings label {
+  display: block;
+  margin: 6px 0;
+}
+.empty-reason {
+  font-size: 0.875rem;
+  color: #b8860b;
+  align-self: center;
+}
