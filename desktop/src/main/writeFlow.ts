@@ -18,7 +18,7 @@
  * - electron을 import하지 않습니다.
  */
 import { parseAlarmInput, parseSettingsInput } from '../shared/schema'
-import type { ApiError, ApiResult, AppMode, ConfigView, Location, PostView, SettingsInput, StatusView } from '../shared/schema'
+import type { ApiError, ApiResult, AppMode, ConfigView, Location, PostOpName, PostView, SettingsInput, StatusView } from '../shared/schema'
 import type { PostOp, PostOptions } from './apiProxy'
 import { selectJazzPlists } from './backup'
 import type { BackupSnapshot } from './backup'
@@ -69,10 +69,19 @@ const fail = (kind: ApiError['kind'], message: string, extra: Partial<ApiError> 
 export class WriteFlow {
   readonly #d: WriteFlowDeps
   #running = false
+  #kind: PostOpName | undefined
   #idleWaiters: Array<() => void> = []
 
   constructor(deps: WriteFlowDeps) {
     this.#d = deps
+  }
+
+  /**
+   * 진행 중인 쓰기 세션의 종류(M5 3단계: Tray 대기 문구를 경우별로 나누기 위해). 진행 중이 아니면 undefined.
+   * `apply`는 S17 확인·백업·409 확인·POST를 모두 포함합니다(세션 전체).
+   */
+  get kind(): PostOpName | undefined {
+    return this.#kind
   }
 
   /**
@@ -90,7 +99,7 @@ export class WriteFlow {
   }
 
   save(payload: unknown): Promise<ApiResult<PostView>> {
-    return this.#exclusive(async () => {
+    return this.#exclusive('save', async () => {
       const ro = this.#readonly()
       if (ro) return ro
       const p = parseSettingsInput(payload)
@@ -100,7 +109,7 @@ export class WriteFlow {
   }
 
   testPlay(alarm: unknown): Promise<ApiResult<PostView>> {
-    return this.#exclusive(async () => {
+    return this.#exclusive('test', async () => {
       const ro = this.#readonly()
       if (ro) return ro
       const p = parseAlarmInput(alarm)
@@ -110,7 +119,7 @@ export class WriteFlow {
   }
 
   testStop(): Promise<ApiResult<PostView>> {
-    return this.#exclusive(async () => {
+    return this.#exclusive('stop', async () => {
       const ro = this.#readonly()
       if (ro) return ro
       return this.#d.proxy.post('stop', {})
@@ -118,7 +127,7 @@ export class WriteFlow {
   }
 
   apply(payload: unknown): Promise<ApiResult<PostView>> {
-    return this.#exclusive(async () => {
+    return this.#exclusive('apply', async () => {
       // 1. 대화상자·백업보다 먼저 거부할 것들
       const ro = this.#readonly()
       if (ro) return ro
@@ -198,13 +207,15 @@ export class WriteFlow {
     return undefined
   }
 
-  async #exclusive(fn: () => Promise<ApiResult<PostView>>): Promise<ApiResult<PostView>> {
+  async #exclusive(kind: PostOpName, fn: () => Promise<ApiResult<PostView>>): Promise<ApiResult<PostView>> {
     if (this.#running) return fail('busy', '다른 저장·적용 작업이 진행 중입니다')
     this.#running = true
+    this.#kind = kind
     try {
       return await fn()
     } finally {
       this.#running = false
+      this.#kind = undefined
       const ws = this.#idleWaiters
       this.#idleWaiters = []
       for (const w of ws) w()

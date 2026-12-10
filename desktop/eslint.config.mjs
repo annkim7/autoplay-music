@@ -64,7 +64,17 @@ const GENERAL_SYNTAX = [
   { selector: `MemberExpression[object.name='process']${prop('property', '/^(binding|_linkedBinding|dlopen)$/')}`, message: LOADER_MSG },
 ]
 
-const NET_MSG = 'S22: renderer는 네트워크를 쓰지 않습니다. window.jazz(contextBridge) 함수만 쓰세요.'
+/**
+ * M5(Q-M5-2): 로그인 항목은 실제 시스템 설정을 바꾸므로 src/main/loginItem.ts만 그 API를 부릅니다
+ * (그 파일이 패키징 + live에서만 실제로 부르고, 나머지는 메모리 모의). 읽기 API도 같은 이유로 막습니다.
+ */
+const LOGIN_MSG = 'M5: 로그인 항목 API는 src/main/loginItem.ts에서만 부릅니다(개발·테스트에서 실제 시스템을 바꾸지 않기 위해).'
+const LOGIN_SYNTAX = [
+  { selector: `MemberExpression${prop('property', '/^(set|get)LoginItemSettings$/')}`, message: LOGIN_MSG },
+  { selector: `ObjectPattern > Property${prop('key', '/^(set|get)LoginItemSettings$/')}`, message: LOGIN_MSG },
+]
+
+const NET_MSG ='S22: renderer는 네트워크를 쓰지 않습니다. window.jazz(contextBridge) 함수만 쓰세요.'
 const RENDERER_NET_GLOBALS = ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource'].map((name) => ({ name, message: NET_MSG }))
 const RENDERER_NET_PROPS = ['window', 'globalThis', 'self', 'navigator'].flatMap((object) =>
   ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'sendBeacon'].map((property) => ({ object, property, message: NET_MSG })),
@@ -81,16 +91,23 @@ export default defineConfig(
         'error',
         { paths: [...PROCESS_IMPORT_PATHS, ...GENERAL_IMPORT_PATHS] },
       ],
-      'no-restricted-syntax': ['error', ...PROCESS_SYNTAX, ...GENERAL_SYNTAX],
+      'no-restricted-syntax': ['error', ...PROCESS_SYNTAX, ...GENERAL_SYNTAX, ...LOGIN_SYNTAX],
       '@typescript-eslint/no-require-imports': 'error',
     },
   },
   {
-    // proc.ts는 PROCESS_* 묶음만 풀고 GENERAL_* 묶음은 그대로 적용합니다.
+    // proc.ts는 PROCESS_* 묶음만 풀고 GENERAL_*·LOGIN_* 묶음은 그대로 적용합니다.
     files: ['src/main/proc.ts'],
     rules: {
       '@typescript-eslint/no-restricted-imports': ['error', { paths: GENERAL_IMPORT_PATHS }],
-      'no-restricted-syntax': ['error', ...GENERAL_SYNTAX],
+      'no-restricted-syntax': ['error', ...GENERAL_SYNTAX, ...LOGIN_SYNTAX],
+    },
+  },
+  {
+    // loginItem.ts는 LOGIN_* 묶음만 풀고 PROCESS_*·GENERAL_*는 그대로 적용합니다.
+    files: ['src/main/loginItem.ts'],
+    rules: {
+      'no-restricted-syntax': ['error', ...PROCESS_SYNTAX, ...GENERAL_SYNTAX],
     },
   },
   {

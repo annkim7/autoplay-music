@@ -107,6 +107,8 @@ env -i HOME="$PWD/desktop/.dev-home" PATH="$PWD/desktop/dev/fakebin:/usr/bin:/bi
 
 `dev/prepare_dev_home.py`가 `jazz.sh`·`jazz_settings.py`·`jazz_settings.html`을 `desktop/.dev-home/scripts/`로 **복사**합니다. 심볼릭 링크는 쓰지 않고, 대상에 링크가 있으면 지운 뒤 실제 파일로 바꿉니다(링크를 따라가 원본을 덮어쓰지 않게). 실제 홈·실제 `~/scripts`가 대상이면 거부합니다. `alarms.json` 예제(아침·수면 재즈)는 없을 때만 쓰고, `--reset-data`로 덮어씁니다. `.dev-home/`은 gitignore 대상입니다.
 
+sandbox 볼트 로그 폴더 `desktop/.dev-home/Documents/Obsidian/rules/로그/`도 만듭니다(빈 폴더, 2026-12-10 결정). `jazz.sh`는 `$HOME/Documents/Obsidian/rules/로그/재즈 자동재생 로그.md`에 `>>`로 기록하는데(`jazz.sh:23-24`), sandbox의 `HOME`은 `.dev-home`이라 폴더가 없으면 "볼트 기록 실패"만 남기 때문입니다. 로그 파일은 `jazz.sh`가 만들고, 이미 있으면 그대로 둡니다. 실제 홈 거부를 통과한 뒤에만 만들고, 경로 중간(`Documents` 등)에 링크가 있으면 아무것도 쓰기 전에 거부합니다. 실제 `~/Documents/…` 볼트는 건드리지 않습니다.
+
 ### 테스트
 
 ```bash
@@ -368,8 +370,114 @@ Playwright가 없으므로 `test/applySmoke.test.ts`가 **실제 sandbox 사이�
 | 브라우저 방식(8765)과 동시 적용 | LOCK이 프로세스마다 따로 | ADR-0001 "감수할 점" 그대로 |
 | 진짜 창에서의 동작(대화상자 모양, 창 닫기, Cmd+Q) | sandbox는 사람이 화면에서 확인함(2026-12-08 21:48–22:15). 네이티브 확인 대화상자 중 Cmd+Q는 대화상자가 닫힐 때까지 보류된 뒤 보통 종료 흐름(① 미저장 초안 → ② 그때도 적용 세션이면 "적용 중" → ③ 종료)으로 처리되는 것을 봄. "적용 중" 대화상자(POST 진행 중, 예: live 관리자 암호 창 대기)는 아직 화면에서 보지 못함 | live 암호 창 대기 중 종료는 M6 실기기 확인, 자동화는 M6 E2E |
 
+## Tray (M5)
+
+M5는 두 단계입니다. **1단계**는 결정과 무관한 순수 모듈, **2단계**는 남경 님 결정(Q-M5-1~5)에 따라 `index.ts`에 Tray·Dock·앱 설정·IPC `onTrayState`를 연결했습니다(#45).
+
+### 1단계에서 만든 것
+
+| 파일 | 하는 일 |
+|---|---|
+| `src/main/nextAlarm.ts` | `nextAlarm(alarms, now)` → 켜진 알람 중 `now` 이후 가장 가까운 "요일 + HH:MM". `formatNextAlarm()` → `화 08:00 아침 재즈` |
+| `src/main/trayMenu.ts` | `buildTrayMenu(state)` → Electron 없이 순수 데이터 템플릿(`{id, label, enabled, type?, submenu?, action?}`) |
+| `src/main/trayStop.ts` | `isValidStopId`(`^[a-z0-9_-]{1,32}$`), `stopAlarms(ids, deps)` → id마다 `spawnChild`로 `/bin/bash <대상>/jazz.sh stop <id>` |
+
+- **nextAlarm 규칙:** 요일 문자 `MTWRFSU` = 월~일(`jazz.sh:185-187`). 같은 분은 이미 울린 것으로 보고 다음 주기로 넘깁니다. 벽시계 분으로 비교해 TZ·DST와 무관합니다. 잘못된 `start`·`days`는 건너뛰고, 동시각이면 입력 순서로 모두 담습니다(표시는 ` 외 N개`).
+- **메뉴:** "다음 알람: … (적용됨)" / "적용된 알람 없음", dirty면 "⚠ 미적용 변경 있음", broken id마다 "⚠ 예약 누락: <id>"(누르면 설정 창). `live-readonly`는 재생·정지 비활성 + 이유, 사이드카 미준비는 재생만 비활성(정지 ②는 사이드카 없이 동작).
+- **정지(S19·S24):** 잘못된 id는 실행하지 않고 결과에 `invalid`, `test`는 정지 ①(`/api/stop`) 몫이라 `skipped-test`, `live-readonly`는 spawn 0회(`refused-readonly`). 앞단 차단과 별개로 `spawnChild`의 jazz.sh 거부(S19③)도 그대로입니다.
+- `jazz.sh`는 `alarms/<id>.conf`가 없으면 morning 외 id를 stop 전에 종료합니다(`jazz.sh:29-37`). 설정에서 지운 알람의 탭은 정지 ②로 닫히지 않습니다.
+
+### 테스트
+
+- `nextAlarm.test.ts`: 표 기반(같은 분 경계, 자정·연말 넘김, 요일 순환, 꺼짐, 잘못된 값, 동시각, 요일 문자 7개, DST 전환일 2건). now는 로컬 `Date` 생성자로 고정.
+- `trayMenu.test.ts`: 인라인 스냅샷 7개(기본/dirty/broken/dirty+broken/알람 없음/live-readonly/사이드카 미준비). `[x]`는 비활성.
+- `tray.test.ts`: `rejects invalid id`, `play/stop disabled in live-readonly`, `stop uses fakebin only`(sandbox 통합: 임시 dev-home의 `jazz.sh` 복사본을 실제 `spawnChild('sandbox')`로 정지. 모든 spawn의 PATH 첫 항목이 `dev/fakebin`이고 spawnChild를 거쳤는지 스파이로 확인, 가짜 osascript 기록은 24시간 안의 `.tab`이 있는 2개만).
+
+### 결정 (2026-12-09, #45 "남경 님 결정")
+
+| 질문 | 결정 | 구현 |
+|---|---|---|
+| Q-M5-1 적용된 값·열린 탭 | **B: API만** | 설치 폴더의 상태 파일을 읽지 않고 파일 감시도 없음. 다음 알람은 `/api/status`의 등록된 예약(`<PREFIX><id>.start` + `StartCalendarInterval`)과 `/api/config`의 이름. 정지 ② 대상은 등록된 예약 라벨의 id ∪ config id(`test` 제외), 24시간 판단은 `jazz.sh` |
+| Q-M5-2 앱 설정 | **가: 3개, 모두 기본 꺼짐** | 로그인 시 자동 실행 · 창 없이 시작 · 메뉴 막대에 시각. userData의 `app-settings.json`(쓰기는 FsGuard, 0600) |
+| Q-M5-3 아이콘 | **가: 코드로 만든 음표** | `trayIcon.ts`가 `zlib`으로 16·32px PNG를 만들고 템플릿 이미지로 씀(레포에 바이너리 없음) |
+| Q-M5-4 적용 중 재생·정지 | **나: 대기 후 실행** | `trayActions.ts` (아래 규칙) |
+| Q-M5-5 알람 0개 | **가: 저장·적용 비활성 + 이유** | 버튼 옆 "알람은 하나 이상 있어야 합니다"(main 검증 문구와 같은 상수). Tray의 "지금 재생"도 0개면 비활성 |
+
+### 구조
+
+```
+index.ts ── Tray·Menu·nativeImage·powerMonitor·app.dock (Electron, 얇게)
+   │  TrayViewPort / DockPort / LoginItemApi
+   ▼
+TrayController (trayController.ts) ── refresh(): GET /api/config + /api/status (기존 프록시)
+   │   ├─ agentSchedule.ts  등록된 예약 → 적용된 알람·정지 대상 id (엄격한 repr 파서)
+   │   ├─ nextAlarm.ts      다음 알람
+   │   ├─ trayMenu.ts       메뉴 템플릿(순수) → trayElectron.ts → Menu.buildFromTemplate
+   │   └─ trayActions.ts    재생·정지 대기열 → WriteFlow.testPlay/testStop(①) + trayStop.ts stopAlarms(②, spawnChild)
+DockController (dock.ts) · AppSettingsStore (appSettings.ts) · loginItem.ts
+```
+
+- 재생 = `/api/test {alarm}`(지금 `/api/config` 값, 기존 쓰기 흐름), 정지 = ① `/api/stop` → ② 알람별 `jazz.sh stop <id>`(`spawnChild`, 대상 폴더는 확인된 사이드카 연결의 base).
+- 정지 ② 대상은 누른 시점에 다시 받고, 받지 못하면 마지막 갱신 때 목록으로 정지하고 메뉴에 알립니다.
+- **범위: `<PREFIX><id>.start|stop` 라벨만.** `/api/status`에 함께 나오는 예전 이름의 예약(`com.user.jazz` 등, `jazz.sh`를 실행하지만 PREFIX가 아님)은 다음 알람·정지 대상에서 뺍니다. agent 텍스트에는 라벨과 시각만 있고 실행 인자(어느 id인지)가 없어 id를 알 수 없고, 이런 예약은 M4 S17에서 "예전 이름의 예약(legacy)"으로 경고한 뒤 첫 적용 때 백업 후 지워지는 대상입니다(`vanishing.ts`). 그 사이 정지는 config id(보통 `morning` 포함)로 보완됩니다.
+- "지금 재생" 목록은 `/api/config`(초안)의 읽을 수 있는 알람 전부(꺼진 알람 포함)입니다. 화면의 "재생 테스트"와 같은 의미(그 알람 값으로 지금 한 번 재생)라 적용·켜짐으로 거르지 않습니다.
+- renderer: `onTrayState`로 "적용됨: 화 08:00 아침 재즈"(폼의 "초안"과 구분), 앱 설정 카드(체크박스 3개), 대기 동작·알림.
+
+### 갱신 시점과 상주
+
+- 갱신: 매 분 경계(`setTimeout`, 다음 분 0초 직후), `powerMonitor`의 `resume`·`unlock-screen`, 저장·적용 성공 직후, 사이드카 상태 변화. 겹친 갱신은 세대 번호로 마지막 것만 반영. 받기에 실패하면 마지막 값을 유지.
+- 창을 모두 닫아도 앱은 Tray로 남고(macOS), **Tray가 실제로 만들어졌을 때만** 창이 0개면 Dock을 숨기고, 창을 열면 보입니다(판단은 창의 `closed`에서). "설정 열기"·두 번째 실행은 창을 만들거나 앞으로.
+- "종료"는 기존 종료 흐름(미저장 확인 → 적용 중 확인, S12) 그대로. "창 없이 시작"이 켜져 있으면 시작할 때 창을 만들지 않습니다(Tray를 못 만들었으면 창을 만듦).
+
+### 적용 중 대기 규칙 (Q-M5-4)
+
+- 쓰기 세션(저장·적용·재생 테스트·정지, 관리자 암호 창 대기 포함) 중에 누르면 메뉴에 대기 이유 머리 줄과 대기 동작을 보이고, 세션이 끝나면 실행합니다. 정지 ①·② 모두 대기 후.
+- 같은 동작을 여러 번 → 한 번. 재생 대기 뒤 정지 → 대기 재생은 버리고 정지만. 정지 대기 뒤 재생 → 정지 다음 재생.
+- 적용이 실패·취소돼도 대기 동작은 실행(사람이 따로 누른 동작이고, 실패한 적용은 예약을 바꾸지 않았으므로 의미가 같음).
+- 종료가 결정되면(미저장 확인 통과 직후, `QuitController.onQuitDecided`) 대기 동작은 버립니다. 종료가 취소되면 유지.
+- live-readonly는 대기 없이 비활성(S19). 실행은 한 번에 하나, 세션 확인과 실행 시작은 같은 tick.
+- **대기 문구(남경 님 결정 2026-12-09 19:51·20:09, `shared/tray.ts` `WAIT_PHRASE`)** — 메뉴 막대와 설정 창이 같은 표를 씁니다.
+
+  | 경우 | 문구 |
+  |---|---|
+  | 적용 중(S17 확인·409 확인·백업·POST 포함) | ⏳ 적용이 끝나면 실행됩니다 |
+  | 저장 중 | ⏳ 저장이 끝나면 실행됩니다 |
+  | 재생 테스트 실행 중 | ⏳ 재생 테스트가 끝나면 실행됩니다 |
+  | 앞선 Tray 동작(재생·정지)이 실행 중 | ⏳ 앞선 메뉴 막대 동작이 끝나면 실행됩니다 |
+  | 무엇이 실행 중인지 모를 때(설정 창의 "재생 정지" 세션 등) | ⏳ 진행 중인 작업이 끝나면 실행됩니다 |
+
+  세션 종류는 `WriteFlow.kind`(save·apply·test·stop)로 main이 추적합니다. 우선순위는 설정 창이 시작한 쓰기 세션(동시에 하나뿐) → 앞선 Tray 동작입니다. Tray 자신이 시작한 **재생 테스트** 세션은 "재생 테스트가 끝나면"으로 봅니다(남경 님 결정 22:24). 다만 `/api/test`는 `jazz.sh`를 띄우고 바로 응답하므로(`jazz_settings.py:491`) 이 세션은 아주 짧아 화면에서 보기 어렵습니다. Tray 자신이 시작한 **정지 ①** 세션은 그대로 "앞선 메뉴 막대 동작"으로 봅니다. 대기 동작이 여러 개여도 차례로 실행되므로 이유 머리 줄은 하나(지금 앞을 막고 있는 것)이고, 동작은 그 아래에 순서대로 보입니다. 대기열이 다음 동작으로 막 넘어가는 순간(막는 것이 없음)은 "앞선 메뉴 막대 동작"으로 봅니다.
+- **결과 표시(3단계 b):** 동작이 끝나면(즉시·대기 뒤 모두) 메뉴와 설정 창에 `✓ HH:MM 정지 실행됨` / `✓ HH:MM 재생 실행됨: <이름>`(로컬 시각). 실패는 ⚠ 알림만. "실행됨"은 서버·`jazz.sh`가 실행을 끝냈다는 뜻까지입니다(`jazz.sh stop`은 탭 기록이 없어도 exit 0이라 "탭을 닫음"을 알 수 없음, 세부는 최근 로그). 정지에서 한 부분이라도 문제가 있으면(① 재생 테스트 탭 정지 실패, 예약 목록 재수신 실패, 알람별 정지 실패·설치 폴더 미확인) ✓ 없이 ⚠ 한 줄에 그 내용을 모아 보입니다(의도: 일부만 된 정지를 ✓로 보이지 않음). 이때도 `actionSeq`는 늘어 최근 로그는 다시 받습니다.
+- **✓ 결과를 지우는 때(남경 님 결정 2026-12-10 10:14, 12-09 22:24 결정을 대체):** 설정 창을 "새로 열 때"만 지웁니다 — 창을 새로 만들 때(`createWindow`), 창이 이미 있어도 Tray "설정 열기"·두 번째 실행(`showSettingsWindow`, 둘이 같은 함수라 함께). 창의 `focus`(다른 앱에 갔다 돌아옴)로는 지우지 않습니다. 같은 상태(`done`)라 메뉴의 ✓ 줄과 설정 창의 "메뉴 막대: ✓ …"가 함께 사라집니다. ⚠ 실패 알림은 그대로 두고 다음 Tray 동작 때 지웁니다. 새 타이머는 없습니다.
+- **최근 로그 다시 받기:** Tray 동작이 끝날 때마다 `onTrayState`의 `actionSeq`가 늘고, 설정 창이 `/api/status`만 다시 받습니다. 설정 창의 저장·적용이 취소·실패로 끝났을 때와 재생 테스트·재생 정지 뒤에도 상태만 다시 받습니다(초안은 그대로). 새 타이머·폴링은 없고, main은 설치 폴더 파일을 읽지 않습니다(B안).
+- **3단계 a:** 등록된 시작 예약이 하나도 없어 "적용된 알람 없음"이면 메뉴의 "⚠ 미적용 변경 있음"을 따로 보이지 않습니다(첫 줄이 같은 뜻). 예약 상태를 아직 못 받았으면(불러오는 중) 예전대로 보입니다. 설정 창 배너는 그대로입니다.
+- "재생 대기 뒤 정지 → 재생 버림"은 **아직 시작하지 않은** 재생에만 적용됩니다. 이미 실행 중인 재생(POST가 나간 뒤)은 취소하지 않고, 끝난 뒤 정지가 실행되므로 탭이 잠깐 열렸다 닫힐 수 있습니다(진행 중 취소는 WriteFlow·사이드카에 취소 계약이 없어 범위 밖).
+
+### 로그인 항목 (모의)
+
+- 실제 API는 `loginItem.ts`의 `RealLoginItemPort`만 부르고, **`app.isPackaged && mode === 'live'`일 때만** 만들어집니다. 그 밖(개발·sandbox·live-readonly·테스트·CI)은 `MemoryLoginItemPort`(메모리 기록만). 읽기 API는 쓰지 않습니다.
+- 시작할 때 설정이 꺼져 있으면 호출 0회. 바뀔 때만 1회.
+- ESLint `LOGIN_SYNTAX`가 로그인 항목 API 멤버 접근을 `loginItem.ts` 밖에서 막습니다(`lint.test.ts`). 실제 포트가 아니면(패키징 전, 또는 패키징된 앱이라도 live-readonly·섞인 상태) 설정 화면에 "이 실행에서는 실제 로그인 항목을 바꾸지 않습니다(패키징된 앱의 live 모드에서만 바꿉니다)"를 보여 줍니다. 모드는 사이드카·프록시와 같은 실제 모드(`plan.effectiveMode`)입니다.
+
+### 2단계 테스트
+
+`agentSchedule.test.ts`(repr 표 27행 + 매핑), `loginItem.test.ts`(모드×패키징 별 실제 호출 0/1회), `appSettings.test.ts`(기본값·깨진 파일·FsGuard·0600·엄격한 변경), `trayIcon.test.ts`(PNG 서명·크기·투명·결정적), `trayActions.test.ts`(대기 규칙), `trayController.test.ts`(적용된 값 기준·겹친 갱신·타이머·정지 ② 대상·Electron 템플릿 변환), `dock.test.ts`, `quitGuard.test.ts`(onQuitDecided), `ipcHandlers.test.ts`(새 채널·엄격 검증), `draftTray.test.ts`(0개 이유), `trayMenu.test.ts`(대기·알림·불러오는 중·0개 스냅샷).
+
+### 3단계 테스트
+
+`writeFlowKind.test.ts`(세션 종류·`waitReasonForSession`), `trayMenu.test.ts`(대기 이유 5가지·여러 대기·✓ 결과·a 스냅샷), `trayController.test.ts`(설정 창 세션별 이유, Tray 자신의 세션은 "앞선 메뉴 막대 동작", ✓ 결과·`actionSeq`, a), `trayActions.test.ts`(done·seq·executing), `draftTray.test.ts`(설정 창 대기 줄 5가지, 최근 로그 다시 받기 배선).
+
+### 수동 확인 (남경 님 화면, sandbox)
+
+1. `python3 dev/prepare_dev_home.py` 후 앱 실행 → 메뉴 막대에 음표(라이트/다크 둘 다), 메뉴에 "다음 알람: 불러오는 중" → 잠시 뒤 "적용된 알람 없음"(sandbox는 적용 전).
+2. 설정 창에서 저장하고 적용 → 메뉴가 "다음 알람: … (적용됨)"으로 바뀜. 폼만 고치고 저장하면 "⚠ 미적용 변경 있음".
+3. 앱 설정의 "메뉴 막대에 시각 표시"를 켜면 음표 옆에 "08:00", 끄면 사라짐.
+4. 창을 닫으면 Dock 아이콘이 사라지고 메뉴의 "설정 열기"로 다시 열면 Dock이 돌아옴. "종료"는 기존 확인 흐름.
+5. 적용 중(확인 대화상자가 떠 있을 때) 정지를 누르면 "⏳ 적용이 끝나면 실행됩니다" → 대화상자를 닫은 뒤 실행되고 "✓ HH:MM 정지 실행됨", 설정 창 "최근 로그"에 `stop [...]` 줄. 증거는 `.dev-home/scripts/jazz.log`(탭 기록이 없으면 `jazz.sh`가 osascript를 부르지 않아 `calls.log`에는 남지 않음).
+6. "창 없이 시작"을 켜고 다시 실행 → 창 없이 메뉴 막대만.
+
 ## 다음 마일스톤
 
-- **M5:** Tray(`spawnChild` 사용), `nextAlarm.ts`, 재생/정지, Tray의 "적용됨" 표시
+- **M5:** 남경 님 화면 확인(위 수동 확인), 리뷰 반영
 - **M6:** 실제 Electron E2E(Playwright), 실기기 확인
 - 전체 계획은 [결정 기록과 마일스톤](../docs/desktop/decisions.md)

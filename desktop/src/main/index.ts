@@ -1,26 +1,36 @@
-import { app, BrowserWindow, dialog, ipcMain, session } from 'electron'
-import { existsSync } from 'node:fs'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, session, Tray } from 'electron'
+import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { IPC } from '../shared/ipc'
 import { cspFor } from '../shared/csp'
 import type { AppMode } from '../shared/schema'
+import type { AppSettingsView } from '../shared/tray'
 import { ApiProxy, getWith, verifyPing } from './apiProxy'
+import { AppSettingsStore } from './appSettings'
 import { AppStateStore } from './appState'
 import { BackupStore, backupRoot } from './backup'
 import { createDialogs } from './dialogs'
+import { DockController } from './dock'
 import { allowedWriteRoots, FsGuard, realpathNearest } from './fsGuard'
 import { HealthMonitor } from './health'
 import { registerIpc } from './ipcHandlers'
 import { planLiveLaunch } from './launchPlan'
 import { decideLiveLocation, readLaunchAgents, readLaunchAgentsStrict } from './liveLocation'
 import type { LiveLocation } from './liveLocation'
+import { createLoginItemPort, onLoginItemChanged, syncAtStartup } from './loginItem'
+import type { LoginItemPort } from './loginItem'
 import { SANDBOX_USER } from './proc'
 import { DraftGuard, QuitController } from './quitGuard'
 import { buildSidecarLaunch, MODE_ENV, resolveMode } from './safety'
 import type { SidecarLaunch } from './safety'
 import { SidecarManager } from './sidecarManager'
+import { TrayController } from './trayController'
+import { toElectronTemplate } from './trayElectron'
+import type { TrayViewPort } from './trayElectron'
+import { noteIconPng } from './trayIcon'
+import { spawnChildStopper, stopAlarms } from './trayStop'
 import { labelPrefix } from './vanishing'
 import { buildWindowOptions, hardenSession, hardenWebContents, isAppUrl } from './window'
 import { WriteFlow } from './writeFlow'
@@ -51,7 +61,22 @@ const dialogs = createDialogs((o) => (mainWindow ? dialog.showMessageBox(mainWin
 // 폼 초안의 미저장 상태(renderer가 IPC로 알림). 창 닫기·종료 전에 main이 확인합니다.
 const draft = new DraftGuard(() => dialogs.confirmDiscard())
 
+/**
+ * M5 Tray (ADR-0003, #45). Tray 객체는 모듈 변수로 잡아 둡니다(지역 변수면 GC로 메뉴 막대에서 사라짐).
+ * Dock은 Tray가 실제로 만들어진 뒤에만 숨깁니다(dock.ts).
+ */
+let tray: Tray | undefined
+let trayCtl: TrayController | undefined
+/** powerMonitor 리스너 해제(종료 때) */
+let removePowerListeners: (() => void) | undefined
+const dockCtl = new DockController({
+  dock: process.platform === 'darwin' ? app.dock : undefined,
+  windowCount: () => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length,
+  trayReady: () => tray !== undefined && !tray.isDestroyed(),
+})
+
 function createWindow(): void {
+  dockCtl.onWindowOpening()
   const win = new BrowserWindow(buildWindowOptions(join(__dirname, '../preload/index.js')))
   mainWindow = win
   draft.setDirty(false) // 새 창(새 renderer)은 초안이 없음
@@ -59,10 +84,15 @@ function createWindow(): void {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = undefined
     draft.setDirty(false)
+    // 실제로 닫힌 뒤에만(미저장 확인으로 취소될 수 있는 close가 아니라) Dock을 숨길지 봅니다
+    dockCtl.onNoWindowMaybe()
   })
   win.once('ready-to-show', () => {
     win.show()
   })
+  // 남경 님 결정 2026-12-10 10:14: 설정 창을 "새로 열 때"만 ✓ 결과 줄을 지움(Tray·설정 창 같은 상태).
+  // 창의 focus(다른 앱에 갔다 돌아옴)로는 지우지 않습니다. 새 타이머 없음
+  trayCtl?.onSettingsOpened() // 창을 새로 엶
   if (devServerUrl) {
     void win.loadURL(devServerUrl)
   } else {
@@ -70,11 +100,22 @@ function createWindow(): void {
   }
 }
 
-app.on('second-instance', () => {
-  if (mainWindow) {
+/** Tray "설정 열기"·두 번째 실행: 창이 있으면 앞으로, 없으면 만듦 */
+function showSettingsWindow(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
     mainWindow.focus()
+    // 창이 이미 있어도 Tray "설정 열기"·두 번째 실행은 "새로 여는 것"으로 봄 → ✓ 지움(남경 님 결정 2026-12-10 10:14)
+    trayCtl?.onSettingsOpened()
+    return
   }
+  createWindow()
+}
+
+app.on('second-instance', () => {
+  // Tray 전용으로 시작해 창이 없을 수 있으므로 없으면 만듭니다
+  if (app.isReady()) showSettingsWindow()
 })
 
 /**
@@ -132,7 +173,28 @@ function planLaunch(mode: AppMode): Planned {
   })
 }
 
-function startApp(): void {
+/** 실제 Tray(메뉴 막대) 만들기. 실패하면 undefined(그러면 Dock도 숨기지 않음) */
+function createTrayView(): TrayViewPort | undefined {
+  try {
+    const img = nativeImage.createEmpty()
+    img.addRepresentation({ scaleFactor: 1, buffer: noteIconPng(16) })
+    img.addRepresentation({ scaleFactor: 2, buffer: noteIconPng(32) })
+    img.setTemplateImage(true)
+    tray = new Tray(img)
+    tray.setToolTip('Autoplay Jazz')
+  } catch (e) {
+    console.error(`tray: 만들지 못함: ${e instanceof Error ? e.message : String(e)}`)
+    tray = undefined
+    return undefined
+  }
+  return {
+    setMenu: (items) => tray?.setContextMenu(Menu.buildFromTemplate(toElectronTemplate(items, (a) => trayCtl?.onAction(a)))),
+    setTitle: (t) => tray?.setTitle(t),
+  }
+}
+
+/** startApp 결과: 시작할 때 창을 만들지(Tray 전용 시작이 아니거나 Tray를 못 만들었으면 만듦) */
+function startApp(): { openWindow: boolean } {
   const decision = resolveMode({ packaged: app.isPackaged, envMode: process.env[MODE_ENV] })
   if (decision.forced) console.warn(`mode: ${decision.forced}`)
 
@@ -172,19 +234,21 @@ function startApp(): void {
   // S18: 적용 전 자동 백업. 쓰기·지우기는 FsGuard로만(S20). 패키징 전 userData는 .dev-home 아래(파일 위쪽 setPath).
   const devHome = app.isPackaged ? undefined : join(app.getAppPath(), '.dev-home')
   const userData = app.getPath('userData')
+  let guard: FsGuard | undefined
   let backups: BackupStore | undefined
   let backupError: string | undefined
   try {
-    const guard = new FsGuard(allowedWriteRoots({ packaged: app.isPackaged, userData, tmp: tmpdir(), ...(devHome ? { devHome } : {}) }))
+    guard = new FsGuard(allowedWriteRoots({ packaged: app.isPackaged, userData, tmp: tmpdir(), ...(devHome ? { devHome } : {}) }))
     backups = new BackupStore({ root: backupRoot({ packaged: app.isPackaged, userData, ...(devHome ? { devHome } : {}) }), guard })
   } catch (e) {
     backupError = e instanceof Error ? e.message : String(e)
   }
+  // launchd 라벨 접두사: live 계열은 실제 계정 이름(사이드카 env의 LOGNAME), sandbox는 jazzdev (jazz_settings.py:28)
+  const prefix = labelPrefix(mode === 'sandbox' ? SANDBOX_USER : userInfo().username)
   const flow = new WriteFlow({
     proxy,
     mode,
-    // live 계열은 실제 계정 이름(사이드카 env의 LOGNAME), sandbox는 jazzdev (jazz_settings.py:28의 PREFIX와 같게)
-    labelPrefix: labelPrefix(mode === 'sandbox' ? SANDBOX_USER : userInfo().username),
+    labelPrefix: prefix,
     applyBlockedReason: () => store.applyBlockedReason(),
     confirmVanishing: (items) => dialogs.confirmVanishing(items),
     confirmCopy: (loc) => dialogs.confirmCopy(loc),
@@ -212,23 +276,95 @@ function startApp(): void {
   })
   writeFlow = flow
 
-  store.onChange((s) => mainWindow?.webContents.send(IPC.appStateChanged, s))
+  // ---------- M5: 앱 설정 · 로그인 항목 · Tray ----------
+  // 앱 설정은 userData의 app-settings.json (쓰기는 FsGuard만, S20). 기본은 모두 꺼짐.
+  const settings = new AppSettingsStore({ userData, writer: guard, read: (p) => readFileSync(p, 'utf8') })
+  // 로그인 항목: 패키징 + live에서만 실제 API, 그 밖은 메모리 모의(loginItem.ts). 꺼져 있으면 호출 0회.
+  const loginPort: LoginItemPort = createLoginItemPort({ packaged: app.isPackaged, mode, api: app })
+  syncAtStartup(loginPort, settings.value.loginItem)
+  const settingsView = (): AppSettingsView => ({ ...settings.value, loginItemReal: loginPort.real })
+
+  const view = createTrayView()
+  const launch = plan.launch
+  const ctl = new TrayController({
+    mode,
+    labelPrefix: prefix,
+    getConfig: () => proxy.get('config'),
+    getStatus: () => proxy.get('status'),
+    sidecarReady: () => mgrRef.current?.status.state === 'ready',
+    // 확인된 사이드카 연결의 대상 폴더(핸드셰이크 base, ping으로 확인됨). <base>/jazz.sh만 씁니다
+    scriptsBase: () => mgrRef.current?.connection?.base,
+    isBusy: () => flow.running,
+    sessionKind: () => flow.kind,
+    whenIdle: () => flow.whenIdle(),
+    testPlay: (a) => flow.testPlay(a),
+    testStop: () => flow.testStop(),
+    // 정지 ②: spawnChild(사이드카와 같은 env 규칙, S24). live-readonly는 대기열·spawnChild가 이중으로 막음(S19)
+    stopAlarms: async (ids, scriptsDir) =>
+      launch
+        ? stopAlarms(ids, { mode, scriptsDir, spawn: spawnChildStopper(launch.envCtx) })
+        : ids.map((id) => ({ id, status: 'failed' as const, error: '사이드카 실행 계획이 없습니다' })),
+    view: view ?? { setMenu: () => {}, setTitle: () => {} },
+    showTime: () => settings.value.showTimeInTray,
+    openSettings: () => showSettingsWindow(),
+    quit: () => app.quit(),
+    onState: (s) => mainWindow?.webContents.send(IPC.trayStateChanged, s),
+    log: (s) => console.error(s),
+  })
+  trayCtl = ctl
+  settings.onChange((next, before) => {
+    onLoginItemChanged(loginPort, before.loginItem, next.loginItem)
+    ctl.render() // 메뉴 막대 시각 표시
+  })
+  // 갱신 시점(ADR-0003 4절): 매 분(컨트롤러), 잠자기 해제·화면 잠금 해제, 저장·적용 성공 직후, 사이드카 상태 변화.
+  // 파일 감시는 하지 않습니다(Q-M5-1 B).
+  const onWake = (): void => void ctl.refresh()
+  powerMonitor.on('resume', onWake)
+  powerMonitor.on('unlock-screen', onWake)
+  removePowerListeners = () => {
+    powerMonitor.off('resume', onWake)
+    powerMonitor.off('unlock-screen', onWake)
+  }
+  const refreshAfter = async <T extends { ok: boolean; value?: { ok: boolean } }>(p: Promise<T>): Promise<T> => {
+    const r = await p
+    if (r.ok && r.value?.ok) void ctl.refresh()
+    return r
+  }
+
+  // 대기 동작이 있으면 POST가 시작·끝날 때만 대기 이유를 다시 그림(ping 결과 등 다른 앱 상태 변화로는 메뉴를 다시 만들지 않음).
+  // 새 타이머·폴링 없음. 세션 안 POST 밖 구간(S17 확인 등)의 전이는 대기열 자신의 onChange가 다시 그림.
+  let lastPostKey = ''
+  store.onChange((s) => {
+    mainWindow?.webContents.send(IPC.appStateChanged, s)
+    const key = s.pendingPost ? `${s.pendingPost.op}@${s.pendingPost.startedAt}` : ''
+    if (key === lastPostKey) return
+    lastPostKey = key
+    if (ctl.queue.pending.length > 0) ctl.render()
+  })
   registerIpc(ipcMain, {
     isAppSender: (url) => isAppUrl(url, { rendererFileUrl, devServerUrl }),
     getVersion: () => app.getVersion(),
     getConfig: () => proxy.get('config'),
     getStatus: () => proxy.get('status'),
     getAppState: () => store.view,
-    save: (p) => flow.save(p),
-    apply: (p) => flow.apply(p),
+    save: (p) => refreshAfter(flow.save(p)),
+    apply: (p) => refreshAfter(flow.apply(p)),
     testPlay: (a) => flow.testPlay(a),
     testStop: () => flow.testStop(),
     setDraftDirty: (d) => draft.setDirty(d),
+    getTrayState: () => ctl.state,
+    getAppSettings: () => settingsView(),
+    setAppSettings: (patch) => {
+      settings.set(patch)
+      return settingsView()
+    },
   })
+  ctl.start()
+  const openWindow = !settings.value.trayOnly || view === undefined
 
   if (!plan.launch) {
     store.setNotStarted(plan.notStarted ?? '사이드카를 띄우지 않았습니다')
-    return
+    return { openWindow }
   }
   const opts = {
     launch: plan.launch,
@@ -238,8 +374,13 @@ function startApp(): void {
   }
   sidecar = new SidecarManager(opts)
   mgrRef.current = sidecar
+  let lastState = ''
   sidecar.onStatus((s) => {
     console.log(`sidecar: ${s.state}${s.reason ? ` (${s.reason})` : ''}${s.busy ? ' busy' : ''}`)
+    if (s.state !== lastState) {
+      lastState = s.state
+      void ctl.refresh() // 사이드카 상태 변화(ready가 되면 예약·설정을 받음, 아니면 재생 비활성 반영)
+    }
   })
   store.attach(sidecar)
   const mgr = sidecar
@@ -256,31 +397,47 @@ function startApp(): void {
   })
   sidecar.start()
   health.start()
+  return { openWindow }
 }
 
 // 앱 종료 (quitGuard.ts): 미저장 초안 확인 → POST 진행 중이면 "적용 중입니다 — 그래도 종료할까요?"
 // (기다리기 = 끝난 뒤 정리, 강제 종료 = 사람이 고른 뒤에만 stop({ force: true })) → 앱이 띄운 사이드카만 정리(S12).
+// M5: 종료가 결정되면(미저장 확인 통과) Tray 대기 동작을 버리고, 정지 직전에 Tray 타이머를 멈춥니다.
 const quitter = new QuitController({
   mgr: () => sidecar,
   session: () => writeFlow,
   draft,
   confirmQuitWhileBusy: () => dialogs.confirmQuitWhileBusy(),
-  beforeStop: () => health?.stop(),
+  onQuitDecided: () => trayCtl?.onQuitDecided(),
+  beforeStop: () => {
+    health?.stop()
+    trayCtl?.dispose()
+  },
   quit: () => app.quit(),
 })
 app.on('before-quit', (event) => quitter.onBeforeQuit(event))
+app.on('will-quit', () => {
+  removePowerListeners?.()
+  removePowerListeners = undefined
+  trayCtl?.dispose()
+  tray?.destroy()
+  tray = undefined
+})
 
 if (gotLock) {
   void app.whenReady().then(() => {
     hardenSession(session.defaultSession, { csp: cspFor(devServerUrl) })
-    startApp()
-    createWindow()
+    const { openWindow } = startApp()
+    if (openWindow) createWindow()
+    else dockCtl.onNoWindowMaybe() // Tray 전용 시작: 창 없이, Dock도 숨김
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
   })
 }
 
+// macOS: 창을 모두 닫아도 앱은 Tray로 남습니다(ADR-0003 5절). Dock 숨김은 창의 closed에서.
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
+

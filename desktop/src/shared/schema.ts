@@ -249,6 +249,8 @@ export interface SettingsInput {
 
 const ALARM_LIMITS = { id: 64, name: 200, start: 16, end: 16, days: 16, query: 1000, volume: 8 } as const
 export const MAX_ALARMS = 20
+/** 알람 0개 안내. main 검증과 renderer 버튼 옆 이유가 같은 문장을 씁니다(Q-M5-5 → 가) */
+export const NO_ALARMS_MESSAGE = '알람은 하나 이상 있어야 합니다'
 
 function inputAlarm(v: unknown, field: string): AlarmInput {
   need(isObj(v), field)
@@ -288,7 +290,7 @@ export function parseSettingsInput(v: unknown): Parsed<SettingsInput> {
     const alarms = v['alarms']
     need(Array.isArray(alarms), 'alarms (하나 이상)') // 배열이 아님: 폼에서는 생기지 않는 모양 오류(문구 그대로)
     // 마지막 알람을 지우고 저장·적용하는 경우 등: 사이드카 validate()(:103)의 문구와 맞춘 쉬운 문장
-    if (alarms.length < 1) throw new PlainMessage('알람은 하나 이상 있어야 합니다')
+    if (alarms.length < 1) throw new PlainMessage(NO_ALARMS_MESSAGE)
     if (alarms.length > MAX_ALARMS) throw new PlainMessage(`알람은 최대 ${MAX_ALARMS}개까지 만들 수 있습니다`)
     return { wake_lead_min: n, alarms: alarms.map((a, i) => inputAlarm(a, `alarms[${i}]`)) }
   }, '입력 형식 오류')
