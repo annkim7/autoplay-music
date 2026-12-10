@@ -97,7 +97,7 @@ export class TrayActionQueue {
     return waiting ? 'queued' : 'started'
   }
 
-  /** ✓ 결과(done)만 지움(설정 창을 열거나 포커스했을 때). ⚠ notice·seq는 그대로. 지울 것이 없으면 다시 그리지 않음 */
+  /** ✓ 결과(done)만 지움(설정 창을 새로 열 때). ⚠ notice·seq는 그대로. 지울 것이 없으면 다시 그리지 않음 */
   clearDone(): void {
     if (this.#done === undefined) return
     this.#done = undefined

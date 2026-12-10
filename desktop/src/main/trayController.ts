@@ -141,10 +141,12 @@ export class TrayController {
   }
 
   /**
-   * 설정 창을 열거나 앞으로 가져왔거나 창이 포커스를 받음(남경 님 결정 22:24): ✓ 결과 줄을 지웁니다.
-   * 같은 상태(done)라 Tray 메뉴와 설정 창의 "메뉴 막대: ✓ …"가 함께 사라집니다. ⚠ 알림(notice)은 그대로.
+   * 설정 창을 새로 엶(남경 님 결정 2026-12-10 10:14): ✓ 결과 줄을 지웁니다. index.ts가 부르는 곳은 두 군데:
+   * 창을 새로 만들 때(`createWindow`), 이미 있는 창이라도 Tray "설정 열기"·두 번째 실행(`showSettingsWindow`).
+   * 창 포커스(다른 앱에 갔다 돌아옴)로는 부르지 않습니다. 같은 상태(done)라 Tray 메뉴와 설정 창의 "메뉴 막대: ✓ …"가
+   * 함께 사라집니다. ⚠ 알림(notice)은 그대로(다음 Tray 동작 때 지워짐).
    */
-  onSettingsShown(): void {
+  onSettingsOpened(): void {
     if (this.#disposed) return
     this.#queue.clearDone()
   }

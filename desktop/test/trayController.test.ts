@@ -375,32 +375,37 @@ describe('TrayController: M5 3단계 (대기 이유·결과·a)', () => {
     expect(t.ctl.state.actionSeq).toBe(1)
   })
 
-  it('결정 22:24: 설정 창을 열거나 포커스하면(onSettingsShown) ✓ 결과가 메뉴와 renderer 상태에서 함께 지워짐', async () => {
+  it('결정 12-10 10:14: ✓ 결과는 갱신·다시 그리기(분 경계·상태 변화 등)로는 남고, 설정 창을 새로 열 때(onSettingsOpened)만 메뉴·renderer 상태에서 함께 지워짐', async () => {
     const t = setup()
     await t.ctl.refresh()
     t.ctl.onAction({ kind: 'stop' })
     await flush()
     expect(label(t.last(), 'done')).toBe('✓ 07:00 정지 실행됨')
     expect(t.states.at(-1)?.done).toBe('07:00 정지 실행됨')
+    // 새로 열기 전: 매 분 갱신·다시 그리기를 거쳐도 그대로(창 포커스는 컨트롤러를 부르지 않음 — 아래 index.ts 배선 테스트)
+    await t.ctl.refresh()
+    t.ctl.render()
+    expect(label(t.last(), 'done')).toBe('✓ 07:00 정지 실행됨')
+    expect(t.ctl.state.done).toBe('07:00 정지 실행됨')
     const seq = t.ctl.state.actionSeq
-    t.ctl.onSettingsShown()
+    t.ctl.onSettingsOpened()
     expect(t.last().some((i) => i.id === 'done')).toBe(false)
     expect(t.states.at(-1)?.done).toBeUndefined()
     expect(t.ctl.state.done).toBeUndefined()
     expect(t.ctl.state.actionSeq).toBe(seq) // 지우기는 "동작이 끝남"이 아님(최근 로그를 다시 받지 않음)
-    // 지울 것이 없으면 다시 그리지 않음(창 포커스마다 메뉴를 새로 만들지 않음)
+    // 지울 것이 없으면 다시 그리지 않음(창을 여러 번 열어도 메뉴를 새로 만들지 않음)
     const n = t.menus.length
-    t.ctl.onSettingsShown()
+    t.ctl.onSettingsOpened()
     expect(t.menus.length).toBe(n)
   })
 
-  it('결정 22:24: ⚠ 실패 알림은 창을 열거나 포커스해도 남고, 다음 Tray 동작 때 지워짐', async () => {
+  it('결정 12-10 10:14: ⚠ 실패 알림은 설정 창을 새로 열어도 남고, 다음 Tray 동작 때 지워짐', async () => {
     const t = setup({ base: undefined })
     await t.ctl.refresh()
     t.ctl.onAction({ kind: 'stop' })
     await flush()
     expect(label(t.last(), 'notice')).toMatch(/^⚠ 정지: /)
-    t.ctl.onSettingsShown()
+    t.ctl.onSettingsOpened()
     expect(label(t.last(), 'notice')).toMatch(/^⚠ 정지: /)
     expect(t.states.at(-1)?.notice).toMatch(/^정지: /)
     t.ctl.onAction({ kind: 'play', alarmId: 'morning' })
@@ -428,22 +433,27 @@ describe('TrayController: M5 3단계 (대기 이유·결과·a)', () => {
   })
 })
 
-describe('index.ts 배선 (결정 22:24: 창 열기·포커스 → ✓ 지움)', () => {
+describe('index.ts 배선 (결정 12-10 10:14: 새로 열 때만 ✓ 지움, focus로는 지우지 않음)', () => {
   const src = readFileSync(resolve(__dirname, '../src/main/index.ts'), 'utf8')
   const body = (name: string): string => {
     const start = src.indexOf(`function ${name}(`)
     const end = src.indexOf('\n}\n', start)
     return src.slice(start, end)
   }
-  it('createWindow: 창의 focus 이벤트와 새로 열 때 onSettingsShown', () => {
+  it('createWindow: 창을 새로 만들 때 onSettingsOpened, focus 핸들러는 없음', () => {
     const cw = body('createWindow')
-    expect(cw).toContain("win.on('focus', () => trayCtl?.onSettingsShown())")
-    expect(cw).toMatch(/\n\s*trayCtl\?\.onSettingsShown\(\) \/\/ 창을 새로 엶/)
+    expect(cw).toMatch(/\n\s*trayCtl\?\.onSettingsOpened\(\) \/\/ 창을 새로 엶/)
+    expect(cw).not.toMatch(/on\(\s*'focus'/)
   })
-  it('showSettingsWindow: 이미 있는 창을 앞으로 가져올 때도 onSettingsShown, 새 타이머 없음', () => {
+  it('showSettingsWindow: 이미 있는 창이라도(Tray 설정 열기·두 번째 실행) onSettingsOpened', () => {
     const sw = body('showSettingsWindow')
-    expect(sw).toContain('trayCtl?.onSettingsShown()')
-    expect(src).not.toMatch(/onSettingsShown[\s\S]{0,80}setInterval|setInterval[\s\S]{0,80}onSettingsShown/)
+    expect(sw).toContain('trayCtl?.onSettingsOpened()')
+  })
+  it('파일 전체: focus 이벤트가 ✓를 지우지 않음, 예전 이름 없음, 호출은 두 곳뿐, 새 타이머 없음', () => {
+    expect(src).not.toMatch(/['"]focus['"][\s\S]{0,120}onSettingsOpened/)
+    expect(src).not.toContain('onSettingsShown')
+    expect(src.match(/trayCtl\?\.onSettingsOpened\(\)/g)).toHaveLength(2)
+    expect(src).not.toMatch(/onSettingsOpened[\s\S]{0,80}setInterval|setInterval[\s\S]{0,80}onSettingsOpened/)
   })
 })
 
