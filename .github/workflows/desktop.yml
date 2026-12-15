@@ -42,14 +42,35 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # legacy-unchanged가 기준 커밋 d48489a와 비교하려면 전체 이력이 필요합니다.
+          # legacy-unchanged가 기준 커밋 d48489a와 비교하려면 전체 이력이 필요합니다(jazz.sh·tests/test_jazz.sh는 승인 해시로 비교).
           fetch-depth: 0
 
       # 안전 규칙 S2: 기존 파일이 v4.0(d48489a)에서 한 줄도 바뀌지 않았는지.
+      # 예외(#47, 2026-12-10 결정): jazz.sh와 tests/test_jazz.sh 두 파일만 d48489a 대신 #47에서 승인한
+      # 내용(git blob 해시)과 실행 권한(100755)으로 고정합니다. 1바이트라도 다르거나, 권한이 바뀌거나, 파일이 없으면 실패합니다.
+      # 승인된 해시(#47: 볼트 노트 기록과 볼트 경로 환경변수 제거, 회귀 테스트 15번):
+      #   jazz.sh = 1cb42615783a909e5cafabbda68d609fd664f3d6
+      #   tests/test_jazz.sh = efe54efd7310fc62353d19e25446f2d13c177ab9
+      # 두 파일을 다시 바꾸려면 새 PR에서 승인받고 위 주석과 아래 check_approved 줄의 해시를 함께 갱신합니다
+      # (desktop/test/workflows.test.ts가 두 값과 실제 파일의 해시가 같은지 확인).
+      # 나머지 기존 파일(tests/의 다른 파일 포함)은 지금처럼 d48489a와 차이 0이어야 합니다.
       # pathspec이 desktop/ 기준으로 풀리지 않도록 저장소 루트에서 실행합니다.
       - name: legacy-unchanged
         working-directory: ${{ github.workspace }}
-        run: git diff --exit-code d48489a -- jazz.sh jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/
+        run: |
+          git diff --exit-code d48489a -- jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/ ':(exclude)tests/test_jazz.sh' || exit 1
+          fail=0
+          check_approved() {
+            actual="$(git hash-object -- "$1" 2>/dev/null || true)"
+            mode="$(git ls-files -s -- "$1" | cut -d' ' -f1)"
+            if [ "$actual" != "$2" ] || [ "$mode" != 100755 ] || [ ! -x "$1" ]; then
+              echo "::error::S2 $1 승인 내용과 다름: blob expected=$2 actual=${actual:-없음}, mode expected=100755 actual=${mode:-없음}"
+              fail=1
+            fi
+          }
+          check_approved jazz.sh 1cb42615783a909e5cafabbda68d609fd664f3d6
+          check_approved tests/test_jazz.sh efe54efd7310fc62353d19e25446f2d13c177ab9
+          exit "$fail"
 
       # 안전 규칙 S4: 워크플로에 실제 시스템 명령 이름이 0건인지.
       # 이 step 자체가 걸리지 않도록 검색어를 조각으로 조립합니다.

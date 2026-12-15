@@ -12,7 +12,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 |---|---|---|---|---|
 | **S1** | 개발·테스트·자동화(사람의 셸, AI 에이전트, Vitest, E2E, CI)는 실제 `~/scripts`, `~/Library/LaunchAgents`, launchd(`launchctl`), `pmset`에 **쓰지 않는다**. `launchctl bootout`·`load`·`unload`·`bootstrap`도 금지. 실제 launchd **읽기**(`launchctl list`, `launchctl print`)는 사람과 AI 모두 테스트 러너 밖에서 할 수 있다(2026-12-07 결정). 같은 스냅샷의 `pmset -g sched`와 `stat`도 읽기 전용이므로 허용. 테스트 러너 안에서는 읽기도 하지 않는다(S4) | ① **자동(파일):** 전역 테스트 시작·종료 시 `~/Library/LaunchAgents/*jazz*.plist`의 **파일 목록과 mtime**, `~/scripts/alarms.json`, `~/scripts/state/`를 비교해 바뀌면 실패(새로 생기거나 지워진 plist도 잡음). 로컬에서만 의미가 있고, CI에는 해당 파일이 없어 그냥 통과. ② **로컬 한정(launchd 메모리·pmset):** 위험 표 2행처럼 디스크는 그대로 두고 launchd에 올라간 작업만 바꾸는 경우는 ①로 잡을 수 없음. 그래서 PR 작업 전후에 사람 또는 AI가 테스트 러너 **밖에서** 읽기 전용 스냅샷(아래 PR 템플릿)을 떠서 diff가 없음을 기록 | `globalSetup › realSystemUntouched` (①), PR 템플릿 "로컬 스냅샷" (②) | M2b |
 | S1-예외 | ① 패키징된 앱의 `live` 모드가 Python API(`/api/apply` 등)를 거쳐 쓰는 것은 설계된 동작. ② M6 실기기 적용 1회는 **백업 후 남경 님이 직접** 수행하고 plist·`pmset -g sched`를 전후 비교 기록 | M6 체크리스트 이슈 | — | M6 |
-| **S2** | 기존 파일 `jazz.sh`, `jazz_settings.py`, `jazz_settings.html`, `jazz_app.py`, `*.command`, `tests/`를 **바꾸지 않는다**. 예외는 사이드카의 `j.PORT` 런타임 덮어쓰기 하나(파일 변경 아님) | CI에서 `git diff --exit-code d48489a -- jazz.sh jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/` (checkout은 `fetch-depth: 0`) | CI step `legacy-unchanged` | M1 |
+| **S2** | 기존 파일 `jazz.sh`, `jazz_settings.py`, `jazz_settings.html`, `jazz_app.py`, `*.command`, `tests/`를 **바꾸지 않는다**. 예외는 ① 사이드카의 `j.PORT` 런타임 덮어쓰기(파일 변경 아님), ② #47에서 승인한 `jazz.sh`·`tests/test_jazz.sh`(볼트 노트 기록 제거, 2026-12-10 결정). ②의 두 파일은 승인된 내용 그대로여야 하며, 다시 바꾸려면 새 PR에서 승인받고 해시를 갱신한다 | CI에서 `git diff --exit-code d48489a -- jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/ ':(exclude)tests/test_jazz.sh'` (checkout은 `fetch-depth: 0`). `jazz.sh`·`tests/test_jazz.sh`는 `git hash-object`가 워크플로에 적힌 승인 해시와 같고 권한이 `100755`인지 확인하며, 다르면 기대값·실제값을 출력하고 실패. `workflows.test.ts`가 워크플로의 해시와 실제 파일을 로컬에서도 맞춰 봄 | CI step `legacy-unchanged` | M1 |
 | **S3** | 기존 CI `test` job은 그대로 둔다. `desktop` job은 **추가만** 한다 | PR diff에서 `.github/workflows/test.yml`의 `test:` 블록 변경 0줄 (리뷰) | — | M1 |
 | **S4** | CI와 로컬의 테스트 러너(Vitest, E2E, unittest)는 실제 `launchctl`·`pmset`·`osascript`를 **읽기 목적이라도** 실행하지 않는다. 모든 desktop 테스트는 sandbox 모드와 `desktop/dev/fakebin`으로만 돈다. ("실제 명령 호출 0회"는 grep으로 감사할 수 있다. `print`만 허용하면 인자 단위로 감사해야 한다) 이 금지는 테스트 러너와 CI에만 해당한다. AI 세션의 읽기 전용 `launchctl list`·`print`는 S1이 허용한다 | **M1:** 워크플로에서 명령 이름 검색 0건(검색어는 조각으로 조립). `setupFiles`가 `HOME`을 임시 폴더로 바꾸고, 실제 홈이 아님을 단언. **M2a:** PATH 첫 항목이 `desktop/dev/fakebin`인지 단언. 테스트 실행 인자(spawn·exec 첫 인자)에 `/bin/launchctl`·`/usr/bin/pmset`·`/usr/bin/osascript` 절대경로 0건(`calls.log` 단언 속 문자열은 제외) | `setup › isolatedEnv` | M1(워크플로 grep·HOME 격리) · M2a(PATH 첫 항목 fakebin) |
 
@@ -76,6 +76,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 | 2026-12-10 | S13 | 준비 스크립트가 sandbox 볼트 로그 폴더(빈 폴더)도 만들고 경로 중간 링크를 거부함을 규칙·검증 방법에 반영(구현은 #46, 테스트 이름 그대로) | 이슈 #48 |
 | 2026-12-10 | S19 | 근거에 `jazz.sh stop`의 Obsidian 볼트 로그 기록과 sandbox에서의 기록 위치를 추가(규칙·테스트 그대로) | 이슈 #48 |
 | 2026-12-10 | S24 | 검증 방법을 실제 테스트에 맞게 정정: "재생 → 정지"가 아니라 `.tab` 픽스처를 만든 뒤 정지만 실행. 재생 포함 E2E는 M6(테스트 이름 그대로) | 이슈 #48 |
+| 2026-12-10 | S2 | 예외 ② 추가: `jazz.sh`·`tests/test_jazz.sh`는 d48489a 대신 #47 승인 blob 해시·권한 `100755`로 고정(나머지 기존 파일은 d48489a와 차이 0 그대로). 해시는 `.github/workflows/desktop.yml` 주석에 기록 | 이슈 #47 |
 
 ---
 
@@ -105,7 +106,7 @@ desktop PR 본문에 아래를 붙여 넣고 채웁니다. 해당 없는 항목�
 ### 안전 규칙 확인 (docs/desktop/safety-rules.md)
 - [ ] S1 실제 `~/scripts`·LaunchAgents·launchd·pmset을 바꾸지 않았음
       — 로컬 스냅샷(launchd 라벨·program·arguments, `pmset -g sched`, mtime) 작업 전후 diff 없음
-- [ ] S2 기존 파일 무변경: `git diff --exit-code d48489a -- jazz.sh jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/` 통과
+- [ ] S2 기존 파일 무변경: `git diff --exit-code d48489a -- jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/ ':(exclude)tests/test_jazz.sh'` 통과, `git hash-object jazz.sh tests/test_jazz.sh`가 `desktop.yml`의 승인 해시와 같음
 - [ ] S3 기존 CI `test` job 변경 없음
 - [ ] S7 `child_process` 직접 import 없음 (`npm run lint` 통과)
 - [ ] 이번 PR이 고정한 규칙 번호와 테스트 이름: S__ → `____`

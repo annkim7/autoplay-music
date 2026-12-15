@@ -2,7 +2,7 @@
 
 - **상태:** 제안됨
 - **날짜:** 2026-12-07 (M5 구현에 맞춰 정정: 2026-12-10, [#48](https://github.com/annkim7/autoplay-music/issues/48))
-- **줄 번호 기준:** `jazz.sh`·`jazz_settings.py`는 `main` @ `d48489a` (v4.0, 이후 변경 없음). `desktop/` 코드는 `main` @ `151f801` (#46 머지 직후)
+- **줄 번호 기준:** `jazz.sh`·`jazz_settings.py`는 `main` @ `d48489a` (v4.0. `jazz.sh`는 #47에서 볼트 노트 기록을 빼 줄 번호가 밀렸으므로, 이 문서의 `jazz.sh` 줄 번호는 d48489a 기준으로 읽음). `desktop/` 코드는 `main` @ `151f801` (#46 머지 직후)
 - **관련:** [#27](https://github.com/annkim7/autoplay-music/issues/27), [ADR-0001](0001-electron-python-communication.md), [ADR-0002](0002-data-dir-and-safety-rules.md)
 
 ## 배경

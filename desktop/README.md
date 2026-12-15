@@ -232,7 +232,7 @@ env 키(ADR-0002 3절): sandbox는 `HOME`·`PATH`·`LOGNAME`·`USER`·`LANG` 5�
 
 `.github/workflows/desktop.yml`의 `desktop` job(macOS)이 typecheck·lint·test·build와 함께 아래를 확인합니다. 기존 `test.yml`은 그대로입니다.
 
-- `legacy-unchanged`: 기존 파일이 v4.0(`d48489a`)과 같은지 (S2)
+- `legacy-unchanged`: 기존 파일이 v4.0(`d48489a`)과 같은지, `jazz.sh`·`tests/test_jazz.sh`는 #47 승인 해시·권한과 같은지 (S2)
 - 워크플로에 실제 시스템 명령 이름이 없는지 (S4)
 - `sidecar-unittest`: 저장소 루트에서 fakebin을 PATH 맨 앞에 두고 `test_sidecar.py` 실행 (M2a, S10·S11·S13·S19②)
 - 트리거 `paths`: `desktop/**`, 워크플로, `docs/adr/**`(`test/csp.test.ts`가 ADR-0001 원문으로 CSP를 고정하므로), `docs/desktop/**`(`test/safetyDocs.test.ts`가 안전 규칙 표의 테스트 이름을 확인하므로, M2b), 레거시 파일과 `tests/**`. `test/workflows.test.ts`가 이 목록을 고정합니다

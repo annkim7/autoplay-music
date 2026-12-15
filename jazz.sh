@@ -20,9 +20,6 @@ echo "===== $(date '+%Y-%m-%d %H:%M:%S') $ACTION [$ID] 실행 시작 ====="
 
 case "$ID" in *[!a-z0-9_-]*|"") echo "잘못된 알람 ID: $ID"; exit 1 ;; esac
 
-VAULT="${JAZZ_VAULT:-$HOME/Documents/Obsidian/rules}"   # Obsidian 볼트 (환경변수로 변경 가능)
-VLOG="$VAULT/로그/재즈 자동재생 로그.md"
-
 # ---------- 설정 읽기 ----------
 # conf는 source 하지 않고 KEY=VALUE 로 파싱 (파일이 수정돼도 코드가 실행되지 않음)
 NAME="$ID"; ENABLED=1; START=""; END=""; DAYS="MTWRFSU"; QUERY="jazz playlist"; VOLUME=""
@@ -36,10 +33,8 @@ elif [ "$ID" != "morning" ]; then
   echo "설정 파일 없음: $CONF"; echo "===== 실행 종료 ====="; exit 1
 fi
 
-vlog() {
-  echo "$1"
-  echo "- $(date '+%Y-%m-%d %H:%M:%S') [$NAME] $1" >> "$VLOG" 2>/dev/null || echo "볼트 기록 실패"
-}
+# 실행 기록: jazz.log에만 남깁니다(stdout이 jazz.log). 볼트 노트 기록은 #47에서 뺐습니다
+vlog() { echo "$1"; }
 
 # ---------- 상태 파일 ----------
 STATE="$DIR/state"; mkdir -p "$STATE"

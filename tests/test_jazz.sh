@@ -15,7 +15,7 @@ setup() {
 teardown() { rm -rf "$T"; }
 conf() { printf 'NAME=%s\nENABLED=1\nSTART=%s\nEND=%s\nDAYS=%s\nQUERY=%s\nVOLUME=\n' "$2" "$3" "$4" "$5" "$6" > "$T/scripts/alarms/$1.conf"; }
 # run <HH:MM> <요일 1-7> <jazz.sh 인자...>
-run() { FAKE_NOW="$1" FAKE_DOW="$2" HOME="$T" JAZZ_VAULT="$T/vault" PATH="$FAKEBIN:$PATH" /bin/bash "$T/scripts/jazz.sh" "${@:3}"; }
+run() { FAKE_NOW="$1" FAKE_DOW="$2" HOME="$T" PATH="$FAKEBIN:$PATH" /bin/bash "$T/scripts/jazz.sh" "${@:3}"; }
 log() { cat "$T/scripts/jazz.log"; }
 ok()  { if eval "$2"; then PASS=$((PASS+1)); echo "  ✓ $1"; else FAIL=$((FAIL+1)); echo "  ✗ $1"; echo "----- log"; log | sed 's/^/    /'; fi; }
 
@@ -129,6 +129,15 @@ wait $SA
 ok "대기 중 중단" 'log | grep -q "종료 요청을 받아 시작을 중단"'
 ok "재생 시도 기록 없음" '! log | grep -q "재생 시도"'
 ok "탭 닫음" 'log | grep -q "종료: 탭 닫음"'
+teardown
+
+echo "15. 볼트 노트에 쓰지 않음, 기록은 jazz.log에만 (#47)"
+setup; mkdir -p "$T/Documents/Obsidian/rules/로그"   # 예전 기본 볼트 경로(HOME=$T)를 미리 만들어 둠
+run 22:00 1 start sleep
+run 00:00 2 stop sleep
+ok "start·stop 실행됨 (jazz.log에 기록)" 'log | grep -q "탭 열기" && log | grep -q "종료: 탭 닫음"'
+ok "볼트 폴더가 비어 있음" '[ -z "$(ls -A "$T/Documents/Obsidian/rules/로그")" ]'
+ok "\"볼트 기록 실패\" 없음" '! log | grep -q "볼트 기록 실패"'
 teardown
 
 echo; echo "결과: $PASS 통과, $FAIL 실패"

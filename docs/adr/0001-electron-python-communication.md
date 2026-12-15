@@ -71,7 +71,7 @@ Electron 앱은 이 로직을 **다시 짜지 않고 그대로 써야** 합니�
 
 ### 4. "기존 Python 파일 0줄 변경" 원칙과 유일한 예외 (R2)
 
-- 기존 파일은 바꾸지 않습니다. 계약 테스트가 `git diff --exit-code d48489a -- jazz.sh jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/`로 확인합니다([안전 규칙 S2](../desktop/safety-rules.md)).
+- 기존 파일은 바꾸지 않습니다. 계약 테스트가 `git diff --exit-code d48489a -- jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/ ':(exclude)tests/test_jazz.sh'`로 확인합니다([안전 규칙 S2](../desktop/safety-rules.md)). 예외로 `jazz.sh`·`tests/test_jazz.sh`는 #47(볼트 노트 기록 제거, 2026-12-10 결정)에서 승인한 blob 해시로 고정합니다(`.github/workflows/desktop.yml`).
 - **유일한 예외:** 사이드카는 import한 모듈의 `j.PORT`를 **실행 중에** `srv.server_address[1]`로 바꿉니다. 파일은 그대로이고 메모리 속 값만 바꿉니다.
   - `host_ok`는 호출될 때마다 `PORT`를 읽으므로(`:431`) Host 검사가 새 포트에서 그대로 동작합니다.
   - 기존 테스트도 같은 방식으로 포트를 바꿉니다(`tests/test_app.py:53`).
