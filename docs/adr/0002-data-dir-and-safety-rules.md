@@ -121,7 +121,7 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 
 ### 7. 예약 삭제 경고 (12/4의 "수면 재즈 삭제" 대응)
 
-적용 전에 `state/applied.json`과 새 설정을 비교해 **사라지는 예약**(삭제되거나 꺼지는 알람)이 있으면 "수면 재즈(22:00) 예약이 삭제됩니다" 확인을 받습니다. 이 확인도 main의 네이티브 대화상자입니다.
+적용 전에 `/api/status`의 **등록된 예약**(`agent`: 이 설치 폴더의 `jazz.sh`를 실행하거나 라벨이 `<PREFIX>`로 시작하는 plist) 중 새 설정을 적용하면 없어지는 것(삭제·끔·종료 시간 지움, 예전 이름의 예약), 곧 **사라지는 예약**이 있으면 "수면 재즈(22:00) 예약이 삭제됩니다" 확인을 받습니다. 설치 폴더의 `state/applied.json`은 읽지 않고, 판정 기준으로는 `/api/status` 값만 씁니다. 설정·상태를 사이드카 API로 받은 값으로만 다루는 것은 [결정 기록](../desktop/decisions.md) "백업 범위 — ADR-0002 8절과 다른 점"의 설계 결정입니다(S20은 `~/scripts`에 직접 쓰지 않는다는 규칙). 초안(`alarms.json`)을 비교 기준으로 삼지 않는 이유는, 알람을 지우고 "저장(초안)"만 한 뒤 적용하면 초안과 새 설정이 같아 차이가 보이지 않기 때문입니다(`desktop/src/main/writeFlow.ts:143-146`, `desktop/src/main/vanishing.ts:4-12`, `main` `3b5033c` 기준). 이 확인도 main의 네이티브 대화상자입니다.
 
 ### 8. 적용 전 자동 백업
 
@@ -131,6 +131,7 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 - 최근 20개를 보관합니다.
 - 복구는 화면에서 "백업의 `alarms.json`으로 다시 적용"을 안내합니다. **앱이 `launchctl`을 직접 실행하지는 않습니다.**
 - `~/scripts.backup-…`처럼 홈 폴더에 두는 안은 홈을 어지럽혀서 기본안으로 택하지 않았습니다(Q8).
+- 실제 M4 구현은 위 "내용" 목록 중 `state/applied.json`·`pmset_applied.txt`·`alarms/*.conf`를 담지 않습니다. 사이드카 API가 이 파일들을 돌려주지 않고, 백업은 설정·상태를 API로 받은 값만 쓰며 설치 폴더를 직접 읽어 담지 않기로 했기 때문입니다(이 줄 끝의 결정 기록. S20 자체는 `~/scripts`에 직접 쓰지 않는다는 규칙). 실제로 담는 파일은 `alarms.json`, `config.json`, `status.json`(`pmset`·`agent`만, 로그 제외), `request.json`, `pmset-sched.txt`, `launchagents/`+`launchagents.json`, `meta.json`, `README.txt`입니다(`desktop/src/main/backup.ts:7-11, 230-266`, `main` `3b5033c` 기준). 이 차이의 기록은 [결정 기록](../desktop/decisions.md) "M4 결정"의 "백업 범위 — ADR-0002 8절과 다른 점"입니다.
 
 ### 9. 앱 이름·번들 ID·sandbox 사용자 이름 (2026-12-07 결정)
 
