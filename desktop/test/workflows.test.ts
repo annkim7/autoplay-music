@@ -1,34 +1,71 @@
 /**
  * 안전 규칙 S2·S3·S4의 CI 설정을 로컬에서도 확인합니다.
  * 금지 단어는 이 파일에도 그대로 쓰지 않도록 조각으로 조립합니다.
+ *
+ * #52: 트리거는 main push + pull_request, 문서 전용 변경은 macOS를 건너뛰고 S2·S4는 ubuntu `safety` job에서 항상 실행.
+ * 판별 스크립트 자체는 test/classifyChanges.test.ts가 확인합니다.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-const wfDir = resolve(__dirname, '../../.github/workflows')
+const githubDir = resolve(__dirname, '../../.github')
+const wfDir = resolve(githubDir, 'workflows')
+const scriptsDir = resolve(githubDir, 'scripts')
 const forbidden = [['launch', 'ctl'], ['pm', 'set'], ['osa', 'script']].map((p) => p.join(''))
 
+const desktopYml = readFileSync(resolve(wfDir, 'desktop.yml'), 'utf8')
+const testYml = readFileSync(resolve(wfDir, 'test.yml'), 'utf8')
+
+/** `jobs:` 아래 job 하나의 본문(4칸 이상 들여쓴 줄과 빈 줄) */
+function jobBlock(y: string, job: string): string {
+  return new RegExp(`\\n  ${job}:\\n((?:(?: {4}.*)?\\n)+)`).exec(y)?.[1] ?? ''
+}
+
+/** 최상위 `on:` 블록 */
+function onBlock(y: string): string {
+  return /\non:\n((?: {2}.*\n)+)/.exec(y)?.[1] ?? ''
+}
+
 describe('.github/workflows', () => {
-  it('S4: launchd·pmset·AppleScript 명령 이름이 0건', () => {
-    for (const f of readdirSync(wfDir)) {
-      const text = readFileSync(resolve(wfDir, f), 'utf8')
-      for (const w of forbidden) expect(text.includes(w), `${f}: ${w}`).toBe(false)
+  it('S4: launchd·pmset·AppleScript 명령 이름이 0건 (워크플로·워크플로 스크립트)', () => {
+    // 폴더가 없으면 readdirSync가 던지므로 조용히 통과하지 않습니다.
+    for (const dir of [wfDir, scriptsDir]) {
+      const files = readdirSync(dir)
+      expect(files.length, dir).toBeGreaterThan(0)
+      for (const f of files) {
+        const text = readFileSync(resolve(dir, f), 'utf8')
+        for (const w of forbidden) expect(text.includes(w), `${f}: ${w}`).toBe(false)
+      }
     }
   })
 
-  it('S2: desktop.yml의 legacy-unchanged step이 저장소 루트에서 d48489a와 비교', () => {
-    const y = readFileSync(resolve(wfDir, 'desktop.yml'), 'utf8')
-    expect(y).toContain('fetch-depth: 0')
-    expect(y).toContain(
+  it('S4: CI step도 두 폴더를 검색하고 grep 종료 코드 1만 통과', () => {
+    const job = jobBlock(desktopYml, 'safety')
+    const step = /- name: no-system-commands-in-workflows\n((?: {8}.*\n)+)/.exec(job)?.[1] ?? ''
+    expect(step).toContain('grep -rnE "$pat" .github/workflows .github/scripts || rc=$?')
+    expect(step).toContain('if [ "$rc" -ne 1 ]; then')
+    expect(step).toContain('exit 1')
+  })
+
+  it('S2: safety job의 legacy-unchanged step이 저장소 루트에서 d48489a와 비교 (전체 이력)', () => {
+    const job = jobBlock(desktopYml, 'safety')
+    expect(job).toContain('fetch-depth: 0')
+    expect(job).toContain(
       'git diff --exit-code d48489a -- jazz.sh jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/',
     )
-    expect(y).toMatch(/name: legacy-unchanged\s+working-directory: \$\{\{ github\.workspace \}\}/)
+    expect(job).toMatch(/name: legacy-unchanged\s+working-directory: \$\{\{ github\.workspace \}\}/)
+  })
+
+  it('S2·S4: safety job은 ubuntu에서 조건 없이 항상 실행', () => {
+    const job = jobBlock(desktopYml, 'safety')
+    expect(job).toMatch(/^ {4}runs-on: ubuntu-latest$/m)
+    expect(job).not.toMatch(/^ {4}if:/m)
+    expect(job).not.toMatch(/^ {4}needs:/m)
   })
 
   it('M2a: desktop.yml이 저장소 루트에서 fakebin을 PATH 맨 앞에 두고 사이드카 unittest를 실행', () => {
-    const y = readFileSync(resolve(wfDir, 'desktop.yml'), 'utf8')
-    const step = /- name: sidecar-unittest\n((?: {8}.*\n)+)/.exec(y)?.[1] ?? ''
+    const step = /- name: sidecar-unittest\n((?: {8}.*\n)+)/.exec(desktopYml)?.[1] ?? ''
     expect(step).toMatch(/^ {8}working-directory: \$\{\{ github\.workspace \}\}$/m)
     expect(step).toContain('export PATH="$GITHUB_WORKSPACE/desktop/dev/fakebin:$PATH"')
     expect(step).toContain('python3 -m unittest -v desktop/python/tests/test_sidecar.py')
@@ -37,36 +74,104 @@ describe('.github/workflows', () => {
   })
 })
 
-describe('desktop.yml 트리거 paths', () => {
-  const y = readFileSync(resolve(wfDir, 'desktop.yml'), 'utf8')
+describe('트리거 (#52: 같은 커밋이 push·PR로 두 번 돌지 않게)', () => {
+  it.each([
+    ['desktop.yml', desktopYml],
+    ['test.yml', testYml],
+  ])('%s: main push와 pull_request만, paths 필터 없음, contents: read', (_f, y) => {
+    expect(onBlock(y)).toBe('  push:\n    branches: [main]\n  pull_request:\n')
+    expect(y).not.toMatch(/^\s+paths(-ignore)?:/m)
+    expect(y).toMatch(/^permissions:\n {2}contents: read$/m)
+    expect(y).not.toContain('pull_request_target')
+  })
 
-  function pathsOf(event: 'push' | 'pull_request'): string[] {
-    const block = new RegExp(`\\n  ${event}:\\n    paths:\\n((?:      .*\\n)+)`).exec(y)?.[1] ?? ''
-    return [...block.matchAll(/^ {6}- '([^']+)'/gm)].map((m) => m[1] ?? '')
-  }
+  it('두 워크플로의 on:이 같음', () => {
+    expect(onBlock(desktopYml)).toBe(onBlock(testYml))
+  })
 
-  it.each(['push', 'pull_request'] as const)('%s: desktop·워크플로·ADR·레거시 파일을 모두 포함', (event) => {
-    expect(pathsOf(event)).toEqual(
-      expect.arrayContaining([
-        'desktop/**',
-        '.github/workflows/**',
-        // test/csp.test.ts가 읽는 문서
-        'docs/adr/**',
-        // test/safetyDocs.test.ts가 읽는 문서 (M2b)
-        'docs/desktop/**',
-        // legacy-unchanged(S2) 대상
-        'jazz.sh',
-        'jazz_settings.py',
-        'jazz_settings.html',
-        'jazz_app.py',
-        '*.command',
-        'tests/**',
-      ]),
+  it.each([
+    ['desktop.yml', desktopYml],
+    ['test.yml', testYml],
+  ])('%s: github.event 값은 env로만 넘김 (run: 안에 직접 넣지 않음)', (_f, y) => {
+    const lines = y.split('\n').filter((l) => l.includes('${{ github.event'))
+    expect(lines.length).toBeGreaterThan(0)
+    for (const l of lines) expect(l, l).toMatch(/^ {10}[A-Z_]+: \$\{\{ github\.event[\w.]* \}\}$/)
+  })
+})
+
+describe('문서 전용 변경 배선 (#52)', () => {
+  it.each([
+    ['desktop.yml', desktopYml],
+    ['test.yml', testYml],
+  ])('%s: changes job이 전체 이력으로 판별 스크립트를 부르고, 실패나 이상한 값은 full', (_f, y) => {
+    const job = jobBlock(y, 'changes')
+    expect(job).toMatch(/^ {4}runs-on: ubuntu-latest$/m)
+    expect(job).toContain('fetch-depth: 0')
+    expect(job).toContain(
+      'tier="$(/bin/bash .github/scripts/classify-changes.sh --git "$EVENT" "$BEFORE")" || tier=full',
+    )
+    expect(job).toContain('case "$tier" in docs|docdata|full) ;; *) tier=full ;; esac')
+  })
+
+  it('desktop.yml: macOS job은 docs·docdata일 때만 건너뜀 (등급이 비면 실행)', () => {
+    const job = jobBlock(desktopYml, 'desktop')
+    expect(job).toMatch(/^ {4}runs-on: macos-latest$/m)
+    expect(job).toMatch(/^ {4}needs: changes$/m)
+    expect(job).toMatch(
+      /^ {4}if: needs\.changes\.outputs\.tier != 'docs' && needs\.changes\.outputs\.tier != 'docdata'$/m,
     )
   })
 
-  it('push와 pull_request의 paths가 같음', () => {
-    expect(pathsOf('push')).toEqual(pathsOf('pull_request'))
-    expect(pathsOf('push').length).toBeGreaterThan(0)
+  it('desktop.yml: doc-tests는 docdata일 때 ubuntu에서 문서를 읽는 테스트 3개만', () => {
+    const job = jobBlock(desktopYml, 'doc-tests')
+    expect(job).toMatch(/^ {4}runs-on: ubuntu-latest$/m)
+    expect(job).toMatch(/^ {4}if: needs\.changes\.outputs\.tier == 'docdata'$/m)
+    expect(job).toContain("ELECTRON_SKIP_BINARY_DOWNLOAD: '1'")
+    expect(job).toContain('npm test -- test/csp.test.ts test/safetyDocs.test.ts test/workflows.test.ts')
+  })
+
+  it('desktop.yml: 게이트 desktop-ok가 항상 돌고 등급별 기대 결과와 비교', () => {
+    const job = jobBlock(desktopYml, 'desktop-ok')
+    expect(job).toMatch(/^ {4}needs: \[changes, safety, doc-tests, desktop\]$/m)
+    expect(job).toMatch(/^ {4}if: always\(\)$/m)
+    expect(job).toContain('[ "$SAFETY" = success ]')
+    expect(job).toContain('[ "$CHANGES" = success ]')
+    expect(job).toContain('full) want_doc=skipped; want_desktop=success ;;')
+    expect(job).toContain(`*) fail "알 수 없는 등급: '$TIER'" ;;`)
+  })
+
+  it('test.yml: 매트릭스 os는 changes 출력에서, 게이트 test-ok가 항상 돎', () => {
+    const job = jobBlock(testYml, 'test')
+    expect(job).toMatch(/^ {4}needs: changes$/m)
+    expect(job).toContain('os: ${{ fromJSON(needs.changes.outputs.os) }}')
+    expect(jobBlock(testYml, 'changes')).toContain(
+      `if [ "$tier" = full ]; then os='["ubuntu-latest","macos-latest"]'; else os='["ubuntu-latest"]'; fi`,
+    )
+    const gate = jobBlock(testYml, 'test-ok')
+    expect(gate).toMatch(/^ {4}needs: \[changes, test\]$/m)
+    expect(gate).toMatch(/^ {4}if: always\(\)$/m)
+    expect(gate).toContain('[ "$TEST" = success ]')
+  })
+
+  it('S3: test.yml의 test job steps와 macOS 주석은 원문 그대로', () => {
+    const job = jobBlock(testYml, 'test')
+    expect(job).toContain('        # macos: /bin/bash 3.2 — 한글 URL 인코딩 버그(#7)는 여기서만 재현됨\n')
+    expect(job).toContain('    runs-on: ${{ matrix.os }}\n')
+    const steps = job.slice(job.indexOf('    steps:\n')).trimEnd()
+    expect(steps).toBe(
+      [
+        '    steps:',
+        '      - uses: actions/checkout@v4',
+        '      - run: /bin/bash --version | head -1',
+        '      - name: jazz.sh 시나리오 테스트',
+        '        run: /bin/bash tests/test_jazz.sh',
+        '      - name: 설정 서버 테스트',
+        '        run: python3 -m unittest -v tests/test_settings.py',
+        '      - name: 데스크톱 앱 진입점 테스트 (pywebview 없이 모킹)',
+        '        run: python3 -m unittest -v tests/test_app.py',
+        '      - name: 문법 검사',
+        '        run: /bin/bash -n jazz.sh && python3 -m py_compile jazz_settings.py jazz_app.py && /bin/bash -n jazz_app.command',
+      ].join('\n'),
+    )
   })
 })
