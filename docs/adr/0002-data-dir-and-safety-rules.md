@@ -48,8 +48,8 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 | `live-readonly` (개발 중 실제 데이터 보기) | 실제 설치 위치 | 실제 값 | main 프록시가 `save`·`apply`·`test`·`stop`을 **모두 거부**, 사이드카 `--readonly`도 POST를 403으로 거부, `spawnChild`는 `jazz.sh` 실행 자체를 거부(Tray 재생·정지 비활성) | 개발 빌드 + `JAZZ_DESKTOP_MODE=live-readonly` |
 | `live` (배포) | 실제 설치 위치 (아래 4절) | 실제 값 | 실제로 실행 | **`app.isPackaged === true`일 때만** |
 
-- sandbox에서는 HOME이 바뀌므로 `jazz.sh`의 로그(`$HOME/scripts/jazz.log`, `jazz.sh:7`)와 Obsidian 기록(`$HOME/Documents/Obsidian/rules/로그/재즈 자동재생 로그.md`, `jazz.sh:23-24,39-42`)도 `.dev-home` 아래로 갑니다. 로그 경로가 `--base`와 같은 폴더가 되므로 상태 패널의 로그도 그대로 보입니다.
-- 준비 스크립트(`desktop/dev/prepare_dev_home.py`)는 `scripts/` 외에 sandbox 볼트 로그 폴더 `.dev-home/Documents/Obsidian/rules/로그/`도 **빈 폴더로** 만듭니다(2026-12-10 결정, #46). 이 폴더가 없으면 `jazz.sh`가 볼트에 쓰지 못해 `jazz.log`에 "볼트 기록 실패"만 남기 때문입니다. 로그 파일은 `jazz.sh`가 `>>`로 만들고, 이미 있으면 그대로 둡니다. 실제 홈·실제 `~/scripts` 거부(`check_target`)를 통과한 뒤에만 만들고, dev-home부터 이 폴더까지 경로 중간에 심볼릭 링크(또는 폴더가 아닌 것)가 있으면 **아무것도 쓰기 전에** 거부합니다(`prepare_dev_home.py:56-75, 96-97, 120`). 검사와 생성 사이의 TOCTOU는 막지 않습니다(위협 모델은 "개발 중 실수").
+- sandbox에서는 HOME이 바뀌므로 `jazz.sh`의 로그(`$HOME/scripts/jazz.log`, `jazz.sh:7`)도 `.dev-home` 아래로 갑니다. 로그 경로가 `--base`와 같은 폴더가 되므로 상태 패널의 로그도 그대로 보입니다. d48489a의 `jazz.sh`는 Obsidian 볼트(`$HOME/Documents/Obsidian/rules/로그/재즈 자동재생 로그.md`, `jazz.sh:23-24,39-42`)에도 썼지만, #47에서 볼트 쓰기를 빼 지금은 `jazz.log`에만 남깁니다.
+- 준비 스크립트(`desktop/dev/prepare_dev_home.py`)는 `scripts/`만 만듭니다. #46에서 sandbox 볼트 로그 폴더 `.dev-home/Documents/Obsidian/rules/로그/`(빈 폴더)와 그 경로의 중간 링크 검사를 넣었으나, #47 뒤에는 쓰는 곳이 없어 #55에서 함께 뺐습니다. 실제 홈·실제 `~/scripts`·대상 링크 거부(`check_target`)는 그대로이며, 거부되면 아무것도 만들지 않습니다.
 - `tests/fakebin`은 **그대로 쓰지 않습니다** **[확인]**. `launchctl`·`pmset`이 없고, `osascript`는 `$FAKE_DIR`에 기록하며 Brave 흉내만 냅니다. `desktop/dev/fakebin/`을 새로 만들고, `pmset -g sched`는 마지막으로 기록한 값을 돌려주게 합니다(M2a). 기존 `tests/`는 건드리지 않습니다.
 
 ### 2. 모드 강제
@@ -65,7 +65,7 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 - `spawnChild`는 `envFor(mode)`가 만든 env를 **항상 명시적으로** 넘기고, `process.env`를 물려주지 않습니다.
 - 다른 파일에서 `child_process`(그리고 `node:child_process`)를 import하는 것은 ESLint `no-restricted-imports`로 막습니다(M1).
 - 이유: Tray 정지처럼 main이 `jazz.sh`를 **직접** 실행하는 경로는 사이드카의 env를 받지 못합니다. sandbox에서 실제 `osascript`가 실제 Brave를 제어하게 됩니다(리뷰 🔴1).
-- **`live-readonly`에서는 `spawnChild`가 `jazz.sh` 실행을 거부합니다.** 이 모드의 env는 실제 HOME·PATH라서, 정지(`jazz.sh stop <id>`)만 해도 실제 `~/scripts/state/`에 `.cancel`·잠금을 만들고 지우며(`jazz.sh:111-113`), `.tab`을 지우고(`:121`, `:155`), 실제 `jazz.log`와 Obsidian 볼트 기록에 쓰고(`jazz.sh:7`, `:23-24`, `:41`), 실제 Brave 탭을 닫습니다. 프록시 거부만으로는 이 경로를 막지 못합니다.
+- **`live-readonly`에서는 `spawnChild`가 `jazz.sh` 실행을 거부합니다.** 이 모드의 env는 실제 HOME·PATH라서, 정지(`jazz.sh stop <id>`)만 해도 실제 `~/scripts/state/`에 `.cancel`·잠금을 만들고 지우며(`jazz.sh:111-113`), `.tab`을 지우고(`:121`, `:155`), 실제 `jazz.log`에 쓰고(`jazz.sh:7`. d48489a에서는 Obsidian 볼트 기록에도 썼으나(`:23-24`, `:41`) #47에서 뺌), 실제 Brave 탭을 닫습니다. 프록시 거부만으로는 이 경로를 막지 못합니다.
 
 #### 모드별 실행 인자와 env (#27 반론 2-D)
 

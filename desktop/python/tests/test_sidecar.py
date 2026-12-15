@@ -933,45 +933,39 @@ class TestDevHome(Base):
         with self.assertRaises(prepare_dev_home.UnsafeTarget):
             prepare_dev_home.prepare(repo=REPO, dev_home=link)
 
-    # ---- sandbox 볼트 로그 폴더 (2026-12-10 결정 3, jazz.sh:23-24) ----
-    def test_creates_vault_log_dir_under_dev_home(self):
+    # ---- 볼트 로그 폴더를 만들지 않음 (#55, #47 결정 5: jazz.sh가 볼트에 쓰지 않음) ----
+    def test_does_not_create_documents_under_dev_home(self):
         dh = self.tmp / "dh"
-        prepare_dev_home.prepare(repo=REPO, dev_home=dh)
-        log_dir = dh / "Documents" / "Obsidian" / "rules" / "로그"
-        self.assertEqual(prepare_dev_home.vault_log_dir(dh), log_dir)
-        self.assertTrue(log_dir.is_dir())
-        self.assertEqual(list(log_dir.iterdir()), [], "폴더만 만들고 로그 파일은 만들지 않음")
-        cur = dh
-        for part in ("Documents", "Obsidian", "rules", "로그"):
-            cur = cur / part
-            self.assertFalse(cur.is_symlink(), part)
-
-    def test_vault_log_dir_idempotent_keeps_existing_log(self):
-        dh = self.tmp / "dh"
-        prepare_dev_home.prepare(repo=REPO, dev_home=dh)
-        log = prepare_dev_home.vault_log_dir(dh) / "재즈 자동재생 로그.md"
-        log.write_text("- 기존 기록\n", encoding="utf-8")
         prepare_dev_home.prepare(repo=REPO, dev_home=dh)
         prepare_dev_home.prepare(repo=REPO, dev_home=dh, reset_data=True)
-        self.assertEqual(log.read_text(encoding="utf-8"), "- 기존 기록\n")
+        self.assertEqual(sorted(p.name for p in dh.iterdir()), ["scripts"], "dev_home 바로 아래에는 scripts만")
+        self.assertFalse(os.path.lexists(str(dh / "Documents")))
+
+    def test_documents_symlink_outside_gets_nothing(self):
+        dh = self.tmp / "dh"
+        dh.mkdir()
+        outside = self.tmp / "outside-vault"
+        outside.mkdir()
+        (dh / "Documents").symlink_to(outside)
+        prepare_dev_home.prepare(repo=REPO, dev_home=dh)
+        self.assertEqual(list(outside.iterdir()), [], "링크를 따라 dev_home 밖에 아무것도 만들지 않음")
+        self.assertTrue((dh / "Documents").is_symlink(), "기존 링크는 건드리지 않음")
+        self.assertEqual(sorted(p.name for p in dh.iterdir()), ["Documents", "scripts"])
+
+    def test_existing_documents_left_as_is(self):
+        dh = self.tmp / "dh"
+        log = dh / "Documents" / "Obsidian" / "rules" / "로그" / "재즈 자동재생 로그.md"
+        log.parent.mkdir(parents=True)
+        log.write_text("- 기존 기록\n", encoding="utf-8")
+        prepare_dev_home.prepare(repo=REPO, dev_home=dh)
+        self.assertEqual(log.read_text(encoding="utf-8"), "- 기존 기록\n", "이미 있는 폴더는 지우지도 바꾸지도 않음")
 
     def test_real_home_refusal_creates_nothing(self):
         fake_real = self.tmp / "realhome"
         fake_real.mkdir()
         with self.assertRaises(prepare_dev_home.UnsafeTarget):
             prepare_dev_home.prepare(repo=REPO, dev_home=fake_real, real_home=fake_real)
-        self.assertEqual(list(fake_real.iterdir()), [], "scripts·Documents 모두 만들지 않음")
-
-    def test_vault_path_symlink_refused_before_any_write(self):
-        dh = self.tmp / "dh"
-        dh.mkdir()
-        outside = self.tmp / "outside-vault"
-        outside.mkdir()
-        (dh / "Documents").symlink_to(outside)
-        with self.assertRaises(prepare_dev_home.UnsafeTarget):
-            prepare_dev_home.prepare(repo=REPO, dev_home=dh)
-        self.assertEqual(list(outside.iterdir()), [], "링크를 따라 dev_home 밖에 만들지 않음")
-        self.assertFalse((dh / "scripts").exists(), "거부되면 scripts도 만들지 않음")
+        self.assertEqual(list(fake_real.iterdir()), [], "거부되면 아무것도 만들지 않음")
 
     def test_dev_home_is_gitignored(self):
         lines = (DESKTOP / ".gitignore").read_text().splitlines()

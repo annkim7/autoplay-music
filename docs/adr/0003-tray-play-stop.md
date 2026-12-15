@@ -37,8 +37,8 @@
   - 대상은 정지를 누른 시점에 `/api/config`·`/api/status`를 다시 받아 정하고, 받지 못하면 마지막 갱신 때 목록으로 정지한 뒤 메뉴에 알립니다(`trayController.ts:325-327`).
   - `<PREFIX>`가 아닌 예전 이름의 예약(`com.user.jazz` 등)은 대상에서 뺍니다. `/api/status`의 `agent` 텍스트에는 라벨과 시각만 있어(`jazz_settings.py:406`) 어느 id인지 알 수 없기 때문입니다. 이런 예약은 첫 적용 때 사라지는 예약(S17)으로 경고한 뒤 백업 후 지워지는 대상입니다(`vanishing.ts`).
   - 설정에서 **삭제하고 적용까지 끝낸 알람의 탭은 정지 ②로 닫히지 않습니다.** 적용하면 그 알람의 예약과 `alarms/<id>.conf`가 지워지고(`jazz_settings.py:120-124`), `jazz.sh`는 conf가 없으면 `morning` 외 id를 `stop` 전에 끝냅니다(`jazz.sh:35-36`). 또 config에도 등록된 예약에도 없으니 대상에 들지 않습니다. 삭제를 저장만 하고 적용하지 않았다면 예약과 conf가 남아 있어 정지됩니다.
-- 정지 ②의 부작용: `jazz.sh stop <id>`는 `.cancel`·잠금을 만들고 지우며(`jazz.sh:111-113`), `jazz.log`와 **Obsidian 볼트 로그**(`$HOME/Documents/Obsidian/rules/로그/재즈 자동재생 로그.md`, `jazz.sh:23-24,39-42`)에 한 줄씩 씁니다. 대상 id마다 실행하므로 **탭 기록이 없는 id도** "종료: 이 알람이 연 탭 기록이 없음"을 한 줄씩 남깁니다(`jazz.sh:116-117`). sandbox에서는 HOME이 dev-home이라 이 기록이 dev-home 안의 볼트 폴더에 쌓입니다([ADR-0002](0002-data-dir-and-safety-rules.md) 1절).
-- **`live-readonly` 모드에서는 재생·정지 메뉴를 비활성화합니다.** 이 모드는 실제 HOME·PATH를 쓰므로 정지 ②만으로도 실제 `state/`·`jazz.log`·Obsidian 볼트 로그·Brave 탭이 바뀝니다. main 프록시 거부와 별도로 `spawnChild`도 이 모드에서 `jazz.sh` 실행을 거부합니다([ADR-0002](0002-data-dir-and-safety-rules.md) 3절). Tray 대기열도 이 모드에서는 동작을 받지 않습니다(`trayActions.ts:80`).
+- 정지 ②의 부작용: `jazz.sh stop <id>`는 `.cancel`·잠금을 만들고 지우며(`jazz.sh:111-113`), `jazz.log`에 한 줄씩 씁니다. 대상 id마다 실행하므로 **탭 기록이 없는 id도** "종료: 이 알람이 연 탭 기록이 없음"을 한 줄씩 남깁니다(`jazz.sh:116-117`). d48489a에서는 같은 줄을 **Obsidian 볼트 로그**(`$HOME/Documents/Obsidian/rules/로그/재즈 자동재생 로그.md`, `jazz.sh:23-24,39-42`)에도 썼지만 #47에서 뺐습니다. sandbox에서는 HOME이 dev-home이라 이 기록이 dev-home의 `scripts/jazz.log`에 쌓입니다([ADR-0002](0002-data-dir-and-safety-rules.md) 1절).
+- **`live-readonly` 모드에서는 재생·정지 메뉴를 비활성화합니다.** 이 모드는 실제 HOME·PATH를 쓰므로 정지 ②만으로도 실제 `state/`·`jazz.log`·Brave 탭이 바뀝니다. main 프록시 거부와 별도로 `spawnChild`도 이 모드에서 `jazz.sh` 실행을 거부합니다([ADR-0002](0002-data-dir-and-safety-rules.md) 3절). Tray 대기열도 이 모드에서는 동작을 받지 않습니다(`trayActions.ts:80`).
 
 ### 2. "다음 알람"의 기준은 `/api/status`의 등록된 예약
 

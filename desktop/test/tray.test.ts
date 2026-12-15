@@ -169,11 +169,11 @@ describe('sandbox 통합 (S24)', () => {
     mkdirSync(state, { recursive: true })
     mkdirSync(alarms, { recursive: true })
     const nowSec = Math.floor(Date.now() / 1000)
-    // .tab 형식: 탭 id / 영상 id / 시작 epoch (jazz.sh:46)
+    // .tab 형식: 탭 id / 영상 id / 시작 epoch (jazz.sh:41)
     writeFileSync(join(state, 'morning.tab'), `101\nvidm\n${nowSec - 60}\n`)
     writeFileSync(join(state, 'sleep.tab'), `102\nvids\n${nowSec - 3600}\n`)
     writeFileSync(join(state, 'old.tab'), `103\nvido\n${nowSec - 2 * 86400}\n`)
-    // jazz.sh:29-37은 conf가 없으면 morning 외 id를 stop 전에 exit 1 → sleep·old만 conf를 둠. ghost는 일부러 없음
+    // jazz.sh:26-34는 conf가 없으면 morning 외 id를 stop 전에 exit 1 → sleep·old만 conf를 둠. ghost는 일부러 없음
     writeFileSync(join(alarms, 'sleep.conf'), 'NAME=수면 재즈\n')
     writeFileSync(join(alarms, 'old.conf'), 'NAME=옛 알람\n')
 
@@ -203,7 +203,7 @@ describe('sandbox 통합 (S24)', () => {
       expect(c.stack).toMatch(/spawnChild/)
     }
 
-    // 가짜 osascript 기록: 24시간 안의 기록이 있는 morning·sleep만 1번씩 (old는 jazz.sh:120-121에서 버림, ghost는 :36에서 종료)
+    // 가짜 osascript 기록: 24시간 안의 기록이 있는 morning·sleep만 1번씩 (old는 jazz.sh:115-116에서 버림, ghost는 :33에서 종료)
     const added = readFileSync(sb.fakeLog, 'utf8').slice(before.length)
     const osa = added.split('\n').filter((l) => l.startsWith('osascript '))
     expect(osa).toHaveLength(2)
