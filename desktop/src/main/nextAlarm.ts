@@ -5,7 +5,7 @@
  * 규칙 (test/nextAlarm.test.ts가 고정)
  * - 후보: `enabled === true`, `start`가 `HH:MM`(서버 TIME_RE, jazz_settings.py:36), `days`가 비어 있지 않고
  *   `MTWRFSU` 문자만. 하나라도 어긋나면 그 알람은 건너뜁니다(예외를 던지지 않음).
- * - 요일 문자: M월 T화 W수 R목 F금 S토 U일. 근거 jazz.sh:185-187 (`date +%u` 1=월…7=일, `ALL="MTWRFSU"`,
+ * - 요일 문자: M월 T화 W수 R목 F금 S토 U일. 근거 jazz.sh:180-182 (`date +%u` 1=월…7=일, `ALL="MTWRFSU"`,
  *   `L=${ALL:DOW-1:1}`). JS `getDay()`(0=일)로는 `(index + 1) % 7`.
  * - **같은 분은 이미 울린 것으로 봅니다.** launchd는 그 분 0초에 실행하고 메뉴는 분 경계마다 갱신하므로,
  *   now가 08:00:00~08:00:59이면 08:00 알람은 다음 주기(다음 요일)로 넘어갑니다. 07:59:59까지는 08:00이 다음입니다.

@@ -2,7 +2,7 @@
 
 - **상태:** 제안됨
 - **날짜:** 2026-12-07 (M5 구현에 맞춰 정정: 2026-12-10, [#48](https://github.com/annkim7/autoplay-music/issues/48))
-- **줄 번호 기준:** `jazz.sh`·`jazz_settings.py`는 `main` @ `d48489a` (v4.0. `jazz.sh`는 #47에서 볼트 노트 기록을 빼 줄 번호가 밀렸으므로, 이 문서의 `jazz.sh` 줄 번호는 d48489a 기준으로 읽음). `desktop/` 코드는 `main` @ `151f801` (#46 머지 직후)
+- **줄 번호 기준:** `jazz.sh`는 `main` @ `e5857c7` (#47 머지 후. 문장에서 "d48489a에서는"이라고 밝힌 인용만 d48489a의 옛 줄 번호), `jazz_settings.py`는 `main` @ `d48489a` (v4.0). `desktop/` 코드는 `main` @ `151f801` (#46 머지 직후)
 - **관련:** [#27](https://github.com/annkim7/autoplay-music/issues/27), [ADR-0001](0001-electron-python-communication.md), [ADR-0002](0002-data-dir-and-safety-rules.md)
 
 ## 배경
@@ -13,7 +13,7 @@
 
 | API | 하는 일 | 근거 |
 |---|---|---|
-| `POST /api/test {alarm}` | 받은 알람 값으로 `alarms/test.conf`를 만들고 `jazz.sh start test --force` 실행. `--force`라 요일·늦은 실행 검사를 건너뜀 | `jazz_settings.py:485-492`, `jazz.sh:168-190` |
+| `POST /api/test {alarm}` | 받은 알람 값으로 `alarms/test.conf`를 만들고 `jazz.sh start test --force` 실행. `--force`라 요일·늦은 실행 검사를 건너뜀 | `jazz_settings.py:485-492`, `jazz.sh:163-185` |
 | `POST /api/stop` | `jazz.sh stop test`만 실행 → 재생 테스트로 연 탭만 닫음. launchd가 연 `morning` 같은 탭은 못 닫음 | `:493-495` |
 | `GET /api/config` | 초안 + `dirty`·`pmset_pending`·`launchd_broken`·`location` | `:415-419` |
 
@@ -33,12 +33,12 @@
 
 - **정지의 ②는 반드시 `spawnChild()`로** 실행합니다. main이 `jazz.sh`를 직접 띄우는 유일한 경로라, sandbox env(가짜 `osascript`, 가짜 HOME, `LOGNAME=jazzdev`)를 빠뜨리면 개발 중에 실제 Brave 탭을 닫게 됩니다(#27 리뷰 🔴1, [ADR-0002](0002-data-dir-and-safety-rules.md) 3절).
 - 정지에 넘기는 id는 main에서 `^[a-z0-9_-]{1,32}$`로 검증합니다. 이 길이 제한의 근거는 서버의 `ID_RE`(`jazz_settings.py:37`)입니다. `jazz.sh:21`은 문자 종류와 빈 값만 검사하고 길이 제한은 없으므로, Electron 쪽이 더 좁게 막습니다.
-- ②의 대상은 **`/api/status`에 등록된 예약 라벨 `<PREFIX><id>.start|stop`의 id ∪ `/api/config` 알람 id**입니다(중복 제거, 형식에 맞는 id만). `test`는 ①에서 처리하므로 ②에서 뺍니다. 설치 폴더의 `state/*.tab`은 main이 읽지 않으며(2026-12-09 결정 Q-M5-1 B, 2절), 24시간 안의 기록인지는 `jazz.sh`가 판단합니다(`jazz.sh:119-121`). 근거: `desktop/src/main/agentSchedule.ts:202-213`(`stopTargetIds`), `trayController.ts:324-335`.
+- ②의 대상은 **`/api/status`에 등록된 예약 라벨 `<PREFIX><id>.start|stop`의 id ∪ `/api/config` 알람 id**입니다(중복 제거, 형식에 맞는 id만). `test`는 ①에서 처리하므로 ②에서 뺍니다. 설치 폴더의 `state/*.tab`은 main이 읽지 않으며(2026-12-09 결정 Q-M5-1 B, 2절), 24시간 안의 기록인지는 `jazz.sh`가 판단합니다(`jazz.sh:114-116`). 근거: `desktop/src/main/agentSchedule.ts:202-213`(`stopTargetIds`), `trayController.ts:324-335`.
   - 대상은 정지를 누른 시점에 `/api/config`·`/api/status`를 다시 받아 정하고, 받지 못하면 마지막 갱신 때 목록으로 정지한 뒤 메뉴에 알립니다(`trayController.ts:325-327`).
   - `<PREFIX>`가 아닌 예전 이름의 예약(`com.user.jazz` 등)은 대상에서 뺍니다. `/api/status`의 `agent` 텍스트에는 라벨과 시각만 있어(`jazz_settings.py:406`) 어느 id인지 알 수 없기 때문입니다. 이런 예약은 첫 적용 때 사라지는 예약(S17)으로 경고한 뒤 백업 후 지워지는 대상입니다(`vanishing.ts`).
-  - 설정에서 **삭제하고 적용까지 끝낸 알람의 탭은 정지 ②로 닫히지 않습니다.** 적용하면 그 알람의 예약과 `alarms/<id>.conf`가 지워지고(`jazz_settings.py:120-124`), `jazz.sh`는 conf가 없으면 `morning` 외 id를 `stop` 전에 끝냅니다(`jazz.sh:35-36`). 또 config에도 등록된 예약에도 없으니 대상에 들지 않습니다. 삭제를 저장만 하고 적용하지 않았다면 예약과 conf가 남아 있어 정지됩니다.
-- 정지 ②의 부작용: `jazz.sh stop <id>`는 `.cancel`·잠금을 만들고 지우며(`jazz.sh:111-113`), `jazz.log`와 **Obsidian 볼트 로그**(`$HOME/Documents/Obsidian/rules/로그/재즈 자동재생 로그.md`, `jazz.sh:23-24,39-42`)에 한 줄씩 씁니다. 대상 id마다 실행하므로 **탭 기록이 없는 id도** "종료: 이 알람이 연 탭 기록이 없음"을 한 줄씩 남깁니다(`jazz.sh:116-117`). sandbox에서는 HOME이 dev-home이라 이 기록이 dev-home 안의 볼트 폴더에 쌓입니다([ADR-0002](0002-data-dir-and-safety-rules.md) 1절).
-- **`live-readonly` 모드에서는 재생·정지 메뉴를 비활성화합니다.** 이 모드는 실제 HOME·PATH를 쓰므로 정지 ②만으로도 실제 `state/`·`jazz.log`·Obsidian 볼트 로그·Brave 탭이 바뀝니다. main 프록시 거부와 별도로 `spawnChild`도 이 모드에서 `jazz.sh` 실행을 거부합니다([ADR-0002](0002-data-dir-and-safety-rules.md) 3절). Tray 대기열도 이 모드에서는 동작을 받지 않습니다(`trayActions.ts:80`).
+  - 설정에서 **삭제하고 적용까지 끝낸 알람의 탭은 정지 ②로 닫히지 않습니다.** 적용하면 그 알람의 예약과 `alarms/<id>.conf`가 지워지고(`jazz_settings.py:120-124`), `jazz.sh`는 conf가 없으면 `morning` 외 id를 `stop` 전에 끝냅니다(`jazz.sh:32-33`). 또 config에도 등록된 예약에도 없으니 대상에 들지 않습니다. 삭제를 저장만 하고 적용하지 않았다면 예약과 conf가 남아 있어 정지됩니다.
+- 정지 ②의 부작용: `jazz.sh stop <id>`는 `.cancel`·잠금을 만들고 지우며(`jazz.sh:106-108`), `jazz.log`에 한 줄씩 씁니다. 대상 id마다 실행하므로 **탭 기록이 없는 id도** "종료: 이 알람이 연 탭 기록이 없음"을 한 줄씩 남깁니다(`jazz.sh:111-112`). d48489a에서는 같은 줄을 **Obsidian 볼트 로그**(`$HOME/Documents/Obsidian/rules/로그/재즈 자동재생 로그.md`, `jazz.sh:23-24,39-42`)에도 썼지만 #47에서 뺐습니다. sandbox에서는 HOME이 dev-home이라 이 기록이 dev-home의 `scripts/jazz.log`에 쌓입니다([ADR-0002](0002-data-dir-and-safety-rules.md) 1절).
+- **`live-readonly` 모드에서는 재생·정지 메뉴를 비활성화합니다.** 이 모드는 실제 HOME·PATH를 쓰므로 정지 ②만으로도 실제 `state/`·`jazz.log`·Brave 탭이 바뀝니다. main 프록시 거부와 별도로 `spawnChild`도 이 모드에서 `jazz.sh` 실행을 거부합니다([ADR-0002](0002-data-dir-and-safety-rules.md) 3절). Tray 대기열도 이 모드에서는 동작을 받지 않습니다(`trayActions.ts:80`).
 
 ### 2. "다음 알람"의 기준은 `/api/status`의 등록된 예약
 
@@ -53,7 +53,7 @@
   - 받았는데 다음 알람이 없음: "적용된 알람 없음". **켜진 알람이 0개**이면 적용해도 `.start` 예약이 등록되지 않으므로 같은 문구입니다.
   - 받기에 실패하면 마지막으로 받은 값을 유지합니다.
 - 반영하지 못하는 것
-  - Mac 잠자기로 늦게 실행되거나 건너뛰는 경우(`jazz.sh:168-190`)
+  - Mac 잠자기로 늦게 실행되거나 건너뛰는 경우(`jazz.sh:163-185`)
   - plist 파일과 launchd에 실제로 올라간 상태가 다른 경우(서버는 파일을 읽음)
   - `<PREFIX>`가 아닌 예전 이름의 예약(1절과 같은 이유)
 
@@ -109,7 +109,7 @@
 |---|---|
 | 알람 id를 받는 `/api/stop`을 Python에 추가 | 기존 파일 불변 원칙에 어긋납니다([ADR-0001](0001-electron-python-communication.md)). `jazz.sh stop <id>`가 이미 공개 CLI라 그것을 부르면 됩니다. |
 | 정지를 `execFile('/bin/bash', …, {detached:true})`로 직접 실행 (초안) | sandbox env가 빠집니다(리뷰 🔴1). `spawnChild()`로 바꿨습니다. |
-| 재생을 `jazz.sh start <id>`로 직접 실행 | `--force` 없이 실행하면 요일·늦은 실행 검사(`jazz.sh:168-190`)에 걸려 "지금 재생"이 조용히 건너뛰어집니다. `/api/test`는 `test` id와 `--force`로 이 의미에 맞고, conf 생성·검증도 서버가 합니다. |
+| 재생을 `jazz.sh start <id>`로 직접 실행 | `--force` 없이 실행하면 요일·늦은 실행 검사(`jazz.sh:163-185`)에 걸려 "지금 재생"이 조용히 건너뛰어집니다. `/api/test`는 `test` id와 `--force`로 이 의미에 맞고, conf 생성·검증도 서버가 합니다. |
 | "다음 알람"을 main이 plist를 직접 읽거나 `launchctl print`로 계산 | 이름·검색어가 없고, `launchctl` 호출은 sandbox에서 의미가 없으며 live에서는 불필요한 외부 명령입니다. M5는 서버가 이미 돌려주는 `/api/status`의 등록된 예약을 쓰고 이름은 `/api/config`에서 빌립니다(2절). |
 | "다음 알람"을 `state/applied.json` 기준으로 계산 (처음 제안) | main이 설치 폴더 파일을 직접 읽어야 합니다. API만 쓰기로 정했습니다(2026-12-09 결정 Q-M5-1 B). |
 | "다음 알람"을 `alarms.json`(초안) 기준으로 계산 | 저장만 하고 적용하지 않은 값이 Tray에 보여 실제로 울리지 않는 시각을 안내하게 됩니다(v3 #10의 "설정만 저장" 문제와 같은 종류). |
@@ -123,7 +123,7 @@
 
 **감수할 점**
 - `/api/test`·`/api/stop`도 POST라 `LOCK`(`:453`) 안에서 처리됩니다. 적용 중에 관리자 암호 창이 시간제한 없이 떠 있으면(`:330-331`) 그동안 재생·정지를 실행할 수 없습니다. M5에서는 앱 안의 쓰기 세션이 끝날 때까지 Tray 동작 **전체(재생, 정지 ①·②)를 main에서 기다렸다가** 실행하고, 기다리는 동안 메뉴에 이유를 보입니다(6절). 그래서 사람이 누른 정지가 세션 끝까지 미뤄집니다.
-- "지금 재생"은 `test` id로 실행되므로, 같은 알람이 launchd로 이미 울리고 있으면 탭이 하나 더 열릴 수 있습니다(잠금은 id별, `jazz.sh:47`).
+- "지금 재생"은 `test` id로 실행되므로, 같은 알람이 launchd로 이미 울리고 있으면 탭이 하나 더 열릴 수 있습니다(잠금은 id별, `jazz.sh:42`).
 - "다음 알람"은 잠자기로 인한 지연, plist 파일과 launchd에 실제로 올라간 상태의 차이, `<PREFIX>`가 아닌 예약을 반영하지 못합니다(2절).
 - 앱이 실행한 재생·정지는 앱 번들이 책임 프로세스가 되어 자동화 권한(TCC)을 새로 물을 수 있고, ad-hoc 빌드는 빌드마다 다시 물을 수 있습니다 **[가정, M6 확인]**. launchd 알람에는 영향이 없을 것으로 봅니다 **[가정, M6 확인]**.
 

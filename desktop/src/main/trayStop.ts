@@ -8,7 +8,7 @@
  * - `live-readonly`에서는 아무것도 실행하지 않습니다. spawnChild도 이 모드에서 jazz.sh를 거부하므로(S19③) 두 겹입니다.
  * - 정지 대상 id는 이 모듈 밖에서 정합니다. 결정 Q-M5-1 B: 등록된 예약 라벨의 id ∪ `/api/config` 알람 id
  *   (`agentSchedule.stopTargetIds`). 설치 폴더의 상태 파일은 읽지 않고, 24시간 판단은 jazz.sh에 맡깁니다.
- *   참고: jazz.sh는 `alarms/<id>.conf`가 없으면 morning 외 id를 stop 전에 exit 1 합니다(jazz.sh:29-37).
+ *   참고: jazz.sh는 `alarms/<id>.conf`가 없으면 morning 외 id를 stop 전에 exit 1 합니다(jazz.sh:26-34).
  */
 import { isAbsolute, join } from 'node:path'
 import { spawnChild } from './proc'
@@ -61,7 +61,7 @@ async function stopOne(id: string, deps: StopDeps): Promise<StopResult> {
 }
 
 /**
- * id마다 `jazz.sh stop <id>`를 실행하고 끝날 때까지 기다립니다(병렬. jazz.sh 잠금은 id별, jazz.sh:47).
+ * id마다 `jazz.sh stop <id>`를 실행하고 끝날 때까지 기다립니다(병렬. jazz.sh 잠금은 id별, jazz.sh:42).
  * 결과는 입력 순서(중복 제거 후)입니다. id·실행 실패는 결과에 담고 예외로 던지지 않습니다
  * (scriptsDir가 절대경로가 아닐 때만 거부).
  */

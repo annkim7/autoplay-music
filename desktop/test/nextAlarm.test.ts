@@ -85,7 +85,7 @@ describe('nextAlarm', () => {
     expect(r.at.getTime()).toBe(new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays, hh, mm).getTime())
   })
 
-  // 요일 문자 매핑(jazz.sh:185-187): 월요일 00:00 기준, 문자 i번째는 i일 뒤
+  // 요일 문자 매핑(jazz.sh:180-182): 월요일 00:00 기준, 문자 i번째는 i일 뒤
   it.each([...DAY_LETTERS].map((l, i) => [l, i] as const))('요일 문자 %s → 월요일부터 %i일 뒤', (letter, i) => {
     const n = nextAlarm([A('a', '12:00', letter)], dec(7, 0, 0))
     expect(n?.dayLetter).toBe(letter)

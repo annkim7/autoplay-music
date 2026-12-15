@@ -107,7 +107,7 @@ env -i HOME="$PWD/desktop/.dev-home" PATH="$PWD/desktop/dev/fakebin:/usr/bin:/bi
 
 `dev/prepare_dev_home.py`가 `jazz.sh`·`jazz_settings.py`·`jazz_settings.html`을 `desktop/.dev-home/scripts/`로 **복사**합니다. 심볼릭 링크는 쓰지 않고, 대상에 링크가 있으면 지운 뒤 실제 파일로 바꿉니다(링크를 따라가 원본을 덮어쓰지 않게). 실제 홈·실제 `~/scripts`가 대상이면 거부합니다. `alarms.json` 예제(아침·수면 재즈)는 없을 때만 쓰고, `--reset-data`로 덮어씁니다. `.dev-home/`은 gitignore 대상입니다.
 
-sandbox 볼트 로그 폴더 `desktop/.dev-home/Documents/Obsidian/rules/로그/`도 만듭니다(빈 폴더, 2026-12-10 결정). `jazz.sh`는 `$HOME/Documents/Obsidian/rules/로그/재즈 자동재생 로그.md`에 `>>`로 기록하는데(`jazz.sh:23-24`), sandbox의 `HOME`은 `.dev-home`이라 폴더가 없으면 "볼트 기록 실패"만 남기 때문입니다. 로그 파일은 `jazz.sh`가 만들고, 이미 있으면 그대로 둡니다. 실제 홈 거부를 통과한 뒤에만 만들고, 경로 중간(`Documents` 등)에 링크가 있으면 아무것도 쓰기 전에 거부합니다. 실제 `~/Documents/…` 볼트는 건드리지 않습니다.
+`scripts/` 밖에는 아무것도 만들지 않습니다. `jazz.sh`는 #47부터 실행 기록을 `jazz.log`에만 남기고 Obsidian 볼트에는 쓰지 않으므로, 예전에 만들던 sandbox 볼트 로그 폴더(`.dev-home/Documents/…`)는 #55에서 만들지 않게 했습니다. 이미 만들어진 폴더는 지우지 않으니 필요 없으면 직접 지우세요(gitignore 대상).
 
 ### 테스트
 
@@ -390,10 +390,10 @@ M5는 두 단계입니다. **1단계**는 결정과 무관한 순수 모듈, **2
 | `src/main/trayMenu.ts` | `buildTrayMenu(state)` → Electron 없이 순수 데이터 템플릿(`{id, label, enabled, type?, submenu?, action?}`) |
 | `src/main/trayStop.ts` | `isValidStopId`(`^[a-z0-9_-]{1,32}$`), `stopAlarms(ids, deps)` → id마다 `spawnChild`로 `/bin/bash <대상>/jazz.sh stop <id>` |
 
-- **nextAlarm 규칙:** 요일 문자 `MTWRFSU` = 월~일(`jazz.sh:185-187`). 같은 분은 이미 울린 것으로 보고 다음 주기로 넘깁니다. 벽시계 분으로 비교해 TZ·DST와 무관합니다. 잘못된 `start`·`days`는 건너뛰고, 동시각이면 입력 순서로 모두 담습니다(표시는 ` 외 N개`).
+- **nextAlarm 규칙:** 요일 문자 `MTWRFSU` = 월~일(`jazz.sh:180-182`). 같은 분은 이미 울린 것으로 보고 다음 주기로 넘깁니다. 벽시계 분으로 비교해 TZ·DST와 무관합니다. 잘못된 `start`·`days`는 건너뛰고, 동시각이면 입력 순서로 모두 담습니다(표시는 ` 외 N개`).
 - **메뉴:** "다음 알람: … (적용됨)" / "적용된 알람 없음", dirty면 "⚠ 미적용 변경 있음", broken id마다 "⚠ 예약 누락: <id>"(누르면 설정 창). `live-readonly`는 재생·정지 비활성 + 이유, 사이드카 미준비는 재생만 비활성(정지 ②는 사이드카 없이 동작).
 - **정지(S19·S24):** 잘못된 id는 실행하지 않고 결과에 `invalid`, `test`는 정지 ①(`/api/stop`) 몫이라 `skipped-test`, `live-readonly`는 spawn 0회(`refused-readonly`). 앞단 차단과 별개로 `spawnChild`의 jazz.sh 거부(S19③)도 그대로입니다.
-- `jazz.sh`는 `alarms/<id>.conf`가 없으면 morning 외 id를 stop 전에 종료합니다(`jazz.sh:29-37`). 설정에서 지운 알람의 탭은 정지 ②로 닫히지 않습니다.
+- `jazz.sh`는 `alarms/<id>.conf`가 없으면 morning 외 id를 stop 전에 종료합니다(`jazz.sh:26-34`). 설정에서 지운 알람의 탭은 정지 ②로 닫히지 않습니다.
 
 ### 테스트
 
