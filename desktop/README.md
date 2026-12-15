@@ -230,12 +230,20 @@ env 키(ADR-0002 3절): sandbox는 `HOME`·`PATH`·`LOGNAME`·`USER`·`LANG` 5�
 
 ## CI
 
-`.github/workflows/desktop.yml`의 `desktop` job(macOS)이 typecheck·lint·test·build와 함께 아래를 확인합니다. 기존 `test.yml`은 그대로입니다.
+`.github/workflows/desktop.yml`과 기존 `test.yml`은 **main push와 pull_request에서만** 돕니다(#52). PR 브랜치에 push해도 같은 커밋이 두 번 돌지 않고, main에 머지하면 머지 커밋으로 한 번 더 돕니다. PR이 없는 브랜치 push에서는 CI가 돌지 않으므로 필요하면 draft PR을 엽니다(draft도 `opened`·`synchronize`에서 돕니다).
 
-- `legacy-unchanged`: 기존 파일이 v4.0(`d48489a`)과 같은지, `jazz.sh`·`tests/test_jazz.sh`는 #47 승인 해시·권한과 같은지 (S2)
-- 워크플로에 실제 시스템 명령 이름이 없는지 (S4)
-- `sidecar-unittest`: 저장소 루트에서 fakebin을 PATH 맨 앞에 두고 `test_sidecar.py` 실행 (M2a, S10·S11·S13·S19②)
-- 트리거 `paths`: `desktop/**`, 워크플로, `docs/adr/**`(`test/csp.test.ts`가 ADR-0001 원문으로 CSP를 고정하므로), `docs/desktop/**`(`test/safetyDocs.test.ts`가 안전 규칙 표의 테스트 이름을 확인하므로, M2b), 레거시 파일과 `tests/**`. `test/workflows.test.ts`가 이 목록을 고정합니다
+`changes` job이 `.github/scripts/classify-changes.sh`로 바뀐 파일의 등급을 정합니다. 이름 변경은 옛 경로와 새 경로를 모두 보고, 판별할 수 없으면 `full`입니다.
+
+| 등급 | 조건 | desktop.yml | test.yml |
+|---|---|---|---|
+| `docs` | `.md`(아래 예외 밖)와 `docs/images`의 이미지만 | `safety`만 | `test (ubuntu-latest)`만 |
+| `docdata` | 위에 `docs/adr`·`docs/desktop`의 `.md`가 섞임(`test/csp.test.ts`·`test/safetyDocs.test.ts`가 읽음) | `safety` + `doc-tests`(ubuntu에서 문서를 읽는 테스트 3개) | `test (ubuntu-latest)`만 |
+| `full` | 그 밖(`desktop/`·`.github/`·`tests/`·레거시 파일·스크립트 등) | `safety` + `desktop`(macOS 전체) | ubuntu + macOS |
+
+- `safety`(ubuntu, 조건 없음): `legacy-unchanged`(기존 파일이 v4.0 `d48489a`와 같은지, `jazz.sh`·`tests/test_jazz.sh`는 #47 승인 해시·권한과 같은지, S2)와 워크플로·워크플로 스크립트에 실제 시스템 명령 이름이 없는지(S4)
+- `desktop`(macOS): `sidecar-unittest`(저장소 루트에서 fakebin을 PATH 맨 앞에 두고 `test_sidecar.py` 실행, M2a, S10·S11·S13·S19②), typecheck·lint·test·build
+- 게이트 `desktop-ok`·`test-ok`(`if: always()`): 건너뛴 job이 등급에 맞는지, 실패·취소가 없는지 확인. 나중에 브랜치 보호를 켜면 필수 체크는 `safety`·`desktop-ok`·`test-ok`만 지정합니다. 건너뛸 수 있는 `desktop`·`test (macos-latest)`를 필수로 두면 대기로 남거나 검증 없이 통과합니다
+- `test/workflows.test.ts`가 트리거·job 배선·S2·S3·S4를, `test/classifyChanges.test.ts`가 판별 스크립트(임시 git 저장소, rename·삭제·공백·한글 경로)를 고정합니다
 
 ## 프록시·IPC·읽기 화면 (M3)
 

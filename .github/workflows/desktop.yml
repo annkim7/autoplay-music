@@ -1,44 +1,40 @@
-# Electron 데스크톱 앱(desktop/) CI. 기존 test.yml은 그대로 두고 이 파일만 추가합니다(안전 규칙 S3).
+# Electron 데스크톱 앱(desktop/) CI. 기존 test.yml은 안전 규칙 S3(#52 개정)이 허용한 범위만 바꿉니다.
+# 트리거는 main push와 pull_request뿐입니다(PR 브랜치에 push할 때 같은 커밋이 두 번 돌지 않게, #52).
+# 문서만 바뀐 변경은 macOS job을 건너뛰지만 안전 검사(S2·S4)는 ubuntu `safety` job에서 항상 돕니다.
+# 나중에 브랜치 보호를 켜면 필수 체크는 `safety`·`desktop-ok`만 지정합니다(건너뛸 수 있는 `desktop`은 지정하지 않음).
 name: desktop
 on:
   push:
-    paths:
-      - 'desktop/**'
-      - '.github/workflows/**'
-      # test/csp.test.ts가 ADR-0001 원문으로 CSP를 고정하므로 ADR만 바뀌어도 돌립니다.
-      - 'docs/adr/**'
-      # test/safetyDocs.test.ts가 안전 규칙 표의 테스트 이름과 실제 테스트를 맞춰 보므로 규칙 문서만 바뀌어도 돌립니다.
-      - 'docs/desktop/**'
-      - 'jazz.sh'
-      - 'jazz_settings.py'
-      - 'jazz_settings.html'
-      - 'jazz_app.py'
-      - '*.command'
-      - 'tests/**'
+    branches: [main]
   pull_request:
-    paths:
-      - 'desktop/**'
-      - '.github/workflows/**'
-      # test/csp.test.ts가 ADR-0001 원문으로 CSP를 고정하므로 ADR만 바뀌어도 돌립니다.
-      - 'docs/adr/**'
-      # test/safetyDocs.test.ts가 안전 규칙 표의 테스트 이름과 실제 테스트를 맞춰 보므로 규칙 문서만 바뀌어도 돌립니다.
-      - 'docs/desktop/**'
-      - 'jazz.sh'
-      - 'jazz_settings.py'
-      - 'jazz_settings.html'
-      - 'jazz_app.py'
-      - '*.command'
-      - 'tests/**'
 
 permissions:
   contents: read
 
 jobs:
-  desktop:
-    runs-on: macos-latest
-    defaults:
-      run:
-        working-directory: desktop
+  # 바뀐 파일로 등급을 정합니다: docs | docdata | full (.github/scripts/classify-changes.sh)
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      tier: ${{ steps.classify.outputs.tier }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # push의 before·PR 머지 ref의 첫 부모·origin/main과 비교하려면 전체 이력이 필요합니다.
+          fetch-depth: 0
+      - id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          tier="$(/bin/bash .github/scripts/classify-changes.sh --git "$EVENT" "$BEFORE")" || tier=full
+          case "$tier" in docs|docdata|full) ;; *) tier=full ;; esac
+          echo "변경 등급: $tier"
+          echo "tier=$tier" >> "$GITHUB_OUTPUT"
+
+  # 안전 검사. 등급과 관계없이 항상 실행합니다(if 없음).
+  safety:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -54,7 +50,7 @@ jobs:
       # 두 파일을 다시 바꾸려면 새 PR에서 승인받고 위 주석과 아래 check_approved 줄의 해시를 함께 갱신합니다
       # (desktop/test/workflows.test.ts가 두 값과 실제 파일의 해시가 같은지 확인).
       # 나머지 기존 파일(tests/의 다른 파일 포함)은 지금처럼 d48489a와 차이 0이어야 합니다.
-      # pathspec이 desktop/ 기준으로 풀리지 않도록 저장소 루트에서 실행합니다.
+      # pathspec이 다른 폴더 기준으로 풀리지 않도록 저장소 루트에서 실행합니다.
       - name: legacy-unchanged
         working-directory: ${{ github.workspace }}
         run: |
@@ -72,16 +68,53 @@ jobs:
           check_approved tests/test_jazz.sh efe54efd7310fc62353d19e25446f2d13c177ab9
           exit "$fail"
 
-      # 안전 규칙 S4: 워크플로에 실제 시스템 명령 이름이 0건인지.
+      # 안전 규칙 S4: 워크플로와 워크플로 스크립트에 실제 시스템 명령 이름이 0건인지.
       # 이 step 자체가 걸리지 않도록 검색어를 조각으로 조립합니다.
+      # grep 종료 코드 1(0건)만 통과입니다. 0(발견)과 2(폴더 없음·읽기 실패)는 실패입니다.
       - name: no-system-commands-in-workflows
         working-directory: ${{ github.workspace }}
         run: |
           pat="$(printf '%s%s|%s%s|%s%s' laun chctl pm set osa script)"
-          if grep -rnE "$pat" .github/workflows; then
-            echo "::error::.github/workflows에 금지된 명령 이름이 있습니다 (S4)"
+          rc=0
+          grep -rnE "$pat" .github/workflows .github/scripts || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::.github/workflows·.github/scripts에 금지된 명령 이름이 있거나 검색에 실패했습니다 (S4, grep 종료 코드 $rc)"
             exit 1
           fi
+
+  # 테스트가 읽는 문서(docs/adr, docs/desktop)만 바뀐 경우: 그 문서를 읽는 테스트 3개만 ubuntu에서 실행합니다.
+  doc-tests:
+    needs: changes
+    if: needs.changes.outputs.tier == 'docdata'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: desktop/.nvmrc
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - run: npm ci
+        env:
+          # 이 job은 Electron을 실행하지 않습니다.
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm test -- test/csp.test.ts test/safetyDocs.test.ts test/workflows.test.ts
+
+  # 전체 검사(macOS). 문서 전용(docs·docdata)일 때만 건너뜁니다. 등급이 비거나 이상해도 실행합니다.
+  desktop:
+    needs: changes
+    if: needs.changes.outputs.tier != 'docs' && needs.changes.outputs.tier != 'docdata'
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
 
       # M2a: 사이드카 unittest (안전 규칙 S10·S11·S13·S19②). 가짜 명령 폴더를 PATH 맨 앞에 둡니다(S4).
       # 테스트는 사이드카마다 env를 처음부터 만들어 넘기므로 이 PATH는 이중 안전장치입니다.
@@ -102,3 +135,30 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  # 게이트: 나중에 필수 체크로 쓸 job. 건너뛴 job(skipped)은 등급에 맞을 때만 통과로 봅니다.
+  desktop-ok:
+    needs: [changes, safety, doc-tests, desktop]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: gate
+        env:
+          TIER: ${{ needs.changes.outputs.tier }}
+          CHANGES: ${{ needs.changes.result }}
+          SAFETY: ${{ needs.safety.result }}
+          DOC_TESTS: ${{ needs.doc-tests.result }}
+          DESKTOP: ${{ needs.desktop.result }}
+        run: |
+          echo "tier=$TIER changes=$CHANGES safety=$SAFETY doc-tests=$DOC_TESTS desktop=$DESKTOP"
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$CHANGES" = success ] || fail "changes job 실패"
+          [ "$SAFETY" = success ] || fail "safety job(S2·S4) 실패"
+          case "$TIER" in
+            docs) want_doc=skipped; want_desktop=skipped ;;
+            docdata) want_doc=success; want_desktop=skipped ;;
+            full) want_doc=skipped; want_desktop=success ;;
+            *) fail "알 수 없는 등급: '$TIER'" ;;
+          esac
+          [ "$DOC_TESTS" = "$want_doc" ] || fail "doc-tests 결과 $DOC_TESTS (기대 $want_doc)"
+          [ "$DESKTOP" = "$want_desktop" ] || fail "desktop 결과 $DESKTOP (기대 $want_desktop)"

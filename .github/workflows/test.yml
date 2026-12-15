@@ -1,12 +1,44 @@
 name: test
-on: [push, pull_request]
+# 안전 규칙 S3(#52 개정): `test` job의 steps와 ubuntu 항목은 그대로 둡니다.
+# 문서만 바뀐 변경(docs·docdata)에서는 macOS 항목을 만들지 않습니다. 필수 체크는 `test-ok`만 지정합니다.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
 jobs:
+  # 바뀐 파일로 등급을 정하고 매트릭스 os 목록을 만듭니다 (.github/scripts/classify-changes.sh)
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      tier: ${{ steps.classify.outputs.tier }}
+      os: ${{ steps.classify.outputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          tier="$(/bin/bash .github/scripts/classify-changes.sh --git "$EVENT" "$BEFORE")" || tier=full
+          case "$tier" in docs|docdata|full) ;; *) tier=full ;; esac
+          if [ "$tier" = full ]; then os='["ubuntu-latest","macos-latest"]'; else os='["ubuntu-latest"]'; fi
+          echo "변경 등급: $tier, os: $os"
+          echo "tier=$tier" >> "$GITHUB_OUTPUT"
+          echo "os=$os" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
         # macos: /bin/bash 3.2 — 한글 URL 인코딩 버그(#7)는 여기서만 재현됨
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -19,3 +51,21 @@ jobs:
         run: python3 -m unittest -v tests/test_app.py
       - name: 문법 검사
         run: /bin/bash -n jazz.sh && python3 -m py_compile jazz_settings.py jazz_app.py && /bin/bash -n jazz_app.command
+
+  # 게이트: 나중에 필수 체크로 쓸 job. `test (macos-latest)`는 문서 전용 변경에서 만들어지지 않으므로 필수로 지정하지 않습니다.
+  test-ok:
+    needs: [changes, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: gate
+        env:
+          TIER: ${{ needs.changes.outputs.tier }}
+          CHANGES: ${{ needs.changes.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          echo "tier=$TIER changes=$CHANGES test=$TEST"
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$CHANGES" = success ] || fail "changes job 실패"
+          case "$TIER" in docs|docdata|full) ;; *) fail "알 수 없는 등급: '$TIER'" ;; esac
+          [ "$TEST" = success ] || fail "test job 결과 $TEST"
