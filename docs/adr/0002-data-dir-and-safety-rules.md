@@ -2,7 +2,7 @@
 
 - **상태:** 제안됨
 - **날짜:** 2026-12-07
-- **줄 번호 기준:** `main` @ `d48489a` (v4.0)
+- **줄 번호 기준:** `main` @ `e5857c7` (#47 머지 후. `jazz_settings.py`는 v4.0 `d48489a`와 같음). 문장에서 "d48489a에서는"·"d48489a의 `jazz.sh`"라고 밝힌 인용은 d48489a의 옛 줄 번호입니다
 - **관련:** [#27](https://github.com/annkim7/autoplay-music/issues/27), [ADR-0001](0001-electron-python-communication.md), [안전 규칙 체크리스트](../desktop/safety-rules.md), [결정 기록](../desktop/decisions.md)
 
 ## 배경
@@ -22,7 +22,7 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 | 경로 | 결정 시점 | 근거 |
 |---|---|---|
 | plist 파일을 쓰는 폴더 `AGENTS` = `Path.home()/Library/LaunchAgents` | import 시점의 `HOME` | `:26`, 쓰기 `:241`, `:252` |
-| `launchctl`·`pmset`·`osascript` 실행 파일 | 호출 시점의 `PATH` (이름으로 찾음) | `:159`, `:293`, `:330`. `jazz.sh`도 `osascript`를 이름으로 부름(`jazz.sh:84`, `:124`, `:200`, `:206`) |
+| `launchctl`·`pmset`·`osascript` 실행 파일 | 호출 시점의 `PATH` (이름으로 찾음) | `:159`, `:293`, `:330`. `jazz.sh`도 `osascript`를 이름으로 부름(`jazz.sh:79`, `:119`, `:195`, `:201`) |
 | launchd 라벨 접두사 `PREFIX` = `com.<getuser()>.jazz.` | import 시점의 사용자 이름 | `:28`, bootout·bootstrap 대상 `gui/<uid>/<label>` `:240`, `:253-254` |
 
 ### 위험 시나리오 (#27 반론 댓글 2-B)
@@ -65,7 +65,7 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 - `spawnChild`는 `envFor(mode)`가 만든 env를 **항상 명시적으로** 넘기고, `process.env`를 물려주지 않습니다.
 - 다른 파일에서 `child_process`(그리고 `node:child_process`)를 import하는 것은 ESLint `no-restricted-imports`로 막습니다(M1).
 - 이유: Tray 정지처럼 main이 `jazz.sh`를 **직접** 실행하는 경로는 사이드카의 env를 받지 못합니다. sandbox에서 실제 `osascript`가 실제 Brave를 제어하게 됩니다(리뷰 🔴1).
-- **`live-readonly`에서는 `spawnChild`가 `jazz.sh` 실행을 거부합니다.** 이 모드의 env는 실제 HOME·PATH라서, 정지(`jazz.sh stop <id>`)만 해도 실제 `~/scripts/state/`에 `.cancel`·잠금을 만들고 지우며(`jazz.sh:111-113`), `.tab`을 지우고(`:121`, `:155`), 실제 `jazz.log`에 쓰고(`jazz.sh:7`. d48489a에서는 Obsidian 볼트 기록에도 썼으나(`:23-24`, `:41`) #47에서 뺌), 실제 Brave 탭을 닫습니다. 프록시 거부만으로는 이 경로를 막지 못합니다.
+- **`live-readonly`에서는 `spawnChild`가 `jazz.sh` 실행을 거부합니다.** 이 모드의 env는 실제 HOME·PATH라서, 정지(`jazz.sh stop <id>`)만 해도 실제 `~/scripts/state/`에 `.cancel`·잠금을 만들고 지우며(`jazz.sh:106-108`), `.tab`을 지우고(`:116`, `:150`), 실제 `jazz.log`에 쓰고(`jazz.sh:7`. d48489a에서는 Obsidian 볼트 기록에도 썼으나(`:23-24`, `:41`) #47에서 뺌), 실제 Brave 탭을 닫습니다. 프록시 거부만으로는 이 경로를 막지 못합니다.
 
 #### 모드별 실행 인자와 env (#27 반론 2-D)
 

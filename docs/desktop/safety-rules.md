@@ -61,7 +61,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 - [x] 위 규칙 S1~S24를 승인합니다. — 남경 님 (날짜: 2026-12-07)
 - 리뷰 반영으로 바뀐 S1, S4, S16, S19도 같은 날 승인했습니다.
 - 같은 날 추가 결정: AI가 실제 launchd를 `launchctl list`와 `launchctl print`로 **읽기 전용** 확인할 수 있음. 쓰기와 `bootout`·`load`(및 `unload`·`bootstrap`)는 계속 금지. 사람이 `sidecar.py --live`를 직접 실행하는 것은 범위 밖([ADR-0001](../adr/0001-electron-python-communication.md#7-신뢰-경계), [결정 기록](decisions.md)).
-- [ ] S2·S3·S4 개정(#52: 문서만 바뀐 변경에서 macOS CI 건너뛰기, 트리거를 main push + pull_request로)을 승인합니다. — 남경 님 (날짜: ____). 승인 전에는 이전 S3 문구를 기준으로 봅니다.
+- [x] S2·S3·S4 개정(#52: 문서만 바뀐 변경에서 macOS CI 건너뛰기, 트리거를 main push + pull_request로)을 승인합니다. — 남경 님 (날짜: 2026-12-15). 승인 전에는 이전 S3 문구를 기준으로 봅니다.
 - 승인 뒤 규칙을 바꾸면 아래 표에 바꾼 날짜와 PR 번호를 적습니다.
 
 | 날짜 | 바뀐 규칙 | 내용 | PR |
