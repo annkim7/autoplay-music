@@ -5,11 +5,13 @@
  * #52: 트리거는 main push + pull_request, 문서 전용 변경은 macOS를 건너뛰고 S2·S4는 ubuntu `safety` job에서 항상 실행.
  * 판별 스크립트 자체는 test/classifyChanges.test.ts가 확인합니다.
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-const githubDir = resolve(__dirname, '../../.github')
+const repoRoot = resolve(__dirname, '../..')
+const githubDir = resolve(repoRoot, '.github')
 const wfDir = resolve(githubDir, 'workflows')
 const scriptsDir = resolve(githubDir, 'scripts')
 const forbidden = [['launch', 'ctl'], ['pm', 'set'], ['osa', 'script']].map((p) => p.join(''))
@@ -25,6 +27,17 @@ function jobBlock(y: string, job: string): string {
 /** 최상위 `on:` 블록 */
 function onBlock(y: string): string {
   return /\non:\n((?: {2}.*\n)+)/.exec(y)?.[1] ?? ''
+}
+
+/** `git hash-object <file>`과 같은 값(테스트는 자식 프로세스를 쓰지 않으므로 직접 계산, S7) */
+function gitBlobSha1(path: string): string {
+  const body = readFileSync(path)
+  return createHash('sha1').update(`blob ${body.length}\0`).update(body).digest('hex')
+}
+
+/** job 본문 안의 legacy-unchanged step 본문(들여쓰기 8칸 이상인 줄들) */
+function legacyStep(job: string): string {
+  return /- name: legacy-unchanged\n((?: {8}.*\n)+)/.exec(job)?.[1] ?? ''
 }
 
 describe('.github/workflows', () => {
@@ -51,10 +64,33 @@ describe('.github/workflows', () => {
   it('S2: safety job의 legacy-unchanged step이 저장소 루트에서 d48489a와 비교 (전체 이력)', () => {
     const job = jobBlock(desktopYml, 'safety')
     expect(job).toContain('fetch-depth: 0')
-    expect(job).toContain(
-      'git diff --exit-code d48489a -- jazz.sh jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/',
-    )
     expect(job).toMatch(/name: legacy-unchanged\s+working-directory: \$\{\{ github\.workspace \}\}/)
+    const step = legacyStep(job)
+    // jazz.sh·tests/test_jazz.sh를 뺀 나머지 기존 파일은 d48489a와 차이 0 (#47)
+    expect(step).toContain(
+      "git diff --exit-code d48489a -- jazz_settings.py jazz_settings.html jazz_app.py jazz_settings.command jazz_app.command tests/ ':(exclude)tests/test_jazz.sh' || exit 1",
+    )
+    // 예외는 tests/test_jazz.sh 하나뿐
+    expect(step.match(/:\(exclude\)/g) ?? []).toHaveLength(1)
+    expect(step).toContain('exit "$fail"')
+  })
+
+  it('S2: safety job의 legacy-unchanged가 jazz.sh·tests/test_jazz.sh를 승인 해시·실행 권한으로 고정하고, 해시가 실제 파일과 같음 (#47)', () => {
+    const job = jobBlock(desktopYml, 'safety')
+    const step = legacyStep(job)
+    const approved = [...step.matchAll(/^ {10}check_approved (\S+) ([0-9a-f]{40})$/gm)].map((m) => [m[1] ?? '', m[2] ?? ''] as const)
+    expect(approved.map(([f]) => f)).toEqual(['jazz.sh', 'tests/test_jazz.sh'])
+    // 실패하면 기대값·실제값을 출력하고, 권한(100755)·실행 비트도 확인
+    expect(step).toContain('expected=$2 actual=${actual:-없음}')
+    expect(step).toContain('[ "$mode" != 100755 ]')
+    expect(step).toContain('[ ! -x "$1" ]')
+    for (const [file, hash] of approved) {
+      const p = resolve(repoRoot, file)
+      // 승인 해시는 워크플로 주석에도 같은 값으로 기록 (2026-12-10 결정 7)
+      expect(job, `${file} 주석`).toContain(`#   ${file} = ${hash}`)
+      expect(gitBlobSha1(p), `${file}의 git hash-object`).toBe(hash)
+      expect(statSync(p).mode & 0o111, `${file} 실행 권한`).not.toBe(0)
+    }
   })
 
   it('S2·S4: safety job은 ubuntu에서 조건 없이 항상 실행', () => {

@@ -21,7 +21,7 @@
 | **기술** | Bash(macOS 3.2 호환), AppleScript, launchd, pmset, Python 표준 라이브러리 HTTP 서버, Vanilla JS, (선택) pywebview 데스크톱 창 |
 | **기간** | 2026-11-01 파일럿 → 11-24 v3 (실사용 23일분 로그 기반) |
 | **역할 분담** | 나: 요구사항·판단·실기기 테스트·리뷰 조율 / Claude: 구현·문서 / 검수 AI: 독립 리뷰 ([자세히](docs/ai-collaboration.md)) |
-| **테스트** | `jazz.sh` 시나리오 14개(검사 32개) + 설정 서버 단위·통합 테스트 52개 + 데스크톱 앱 진입점 테스트 19개(pywebview 미설치 시 3개 건너뜀). CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
+| **테스트** | `jazz.sh` 시나리오 15개(검사 35개) + 설정 서버 단위·통합 테스트 52개 + 데스크톱 앱 진입점 테스트 19개(pywebview 미설치 시 3개 건너뜀). CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
 
 ---
 
@@ -140,8 +140,7 @@ python3 -m venv .venv                          # Homebrew Python 3.13에서 확�
 - 알람ID는 영문 소문자·숫자·`_`·`-`만 쓸 수 있습니다.
 - `morning`은 conf 파일이 없어도 기본값(`jazz playlist`, 매일)으로 실행됩니다. 다른 ID는 `alarms/<id>.conf`가 있어야 하므로 먼저 설정 화면에서 적용해야 합니다.
 - 출력은 화면이 아니라 `~/scripts/jazz.log`에 쌓입니다.
-- 실행 기록은 Obsidian 노트 `~/Documents/Obsidian/rules/로그/재즈 자동재생 로그.md`에도 한 줄씩 추가합니다. 노트에 쓰지 못하면 `jazz.log`에 "볼트 기록 실패"만 남기고 계속 진행합니다. 볼트 위치는 환경변수 `JAZZ_VAULT`로 바꿀 수 있지만, 설정 화면이 만드는 LaunchAgent에는 환경변수가 들어가지 않으므로 **예약 실행에는 적용되지 않고** 직접 실행할 때(그리고 테스트)만 적용됩니다.
-- 기본 볼트 경로가 `~/Documents` 아래에 있어서, launchd로 예약 실행될 때는 macOS의 Documents 폴더 접근 제한 때문에 노트 쓰기가 실패할 수 있습니다. 파일럿 때 이 가능성 때문에 모든 출력을 `jazz.log`로 남기게 했습니다([01-pilot](docs/01-pilot.md)). 실패해도 위처럼 "볼트 기록 실패"만 남기고 재생은 계속됩니다.
+- 실행 기록은 `jazz.log`에만 남습니다. 1MB가 넘으면 `jazz.log.1`로 한 번 넘기므로 최근 두 파일만 남습니다. 예전에는 Obsidian 볼트 노트에도 썼지만 #47에서 뺐고, 이미 쌓인 노트는 지우지 않고 그대로 둡니다.
 
 ---
 
@@ -202,7 +201,7 @@ flowchart TB
 macOS나 Brave가 없어도 돌아갑니다. `tests/fakebin/`의 가짜 명령이 `osascript`·`date`·`sleep`·`caffeinate`를 대신합니다.
 
 ```bash
-bash tests/test_jazz.sh                        # jazz.sh 시나리오 14개 (검사 32개)
+bash tests/test_jazz.sh                        # jazz.sh 시나리오 15개 (검사 35개)
 python3 -m unittest -v tests/test_settings.py  # 설정 서버 단위·통합 테스트 52개 (복사본 적용 확인 포함)
 python3 -m unittest -v tests/test_app.py       # 데스크톱 앱 진입점 19개 (가짜 창으로. pywebview가 없으면 실제 API 확인 3개는 건너뜀)
 bash -n jazz.sh && python3 -m py_compile jazz_settings.py jazz_app.py && bash -n jazz_app.command   # 문법 검사 (CI와 동일)

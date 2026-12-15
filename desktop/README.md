@@ -240,7 +240,7 @@ env 키(ADR-0002 3절): sandbox는 `HOME`·`PATH`·`LOGNAME`·`USER`·`LANG` 5�
 | `docdata` | 위에 `docs/adr`·`docs/desktop`의 `.md`가 섞임(`test/csp.test.ts`·`test/safetyDocs.test.ts`가 읽음) | `safety` + `doc-tests`(ubuntu에서 문서를 읽는 테스트 3개) | `test (ubuntu-latest)`만 |
 | `full` | 그 밖(`desktop/`·`.github/`·`tests/`·레거시 파일·스크립트 등) | `safety` + `desktop`(macOS 전체) | ubuntu + macOS |
 
-- `safety`(ubuntu, 조건 없음): `legacy-unchanged`(기존 파일이 v4.0 `d48489a`와 같은지, S2)와 워크플로·워크플로 스크립트에 실제 시스템 명령 이름이 없는지(S4)
+- `safety`(ubuntu, 조건 없음): `legacy-unchanged`(기존 파일이 v4.0 `d48489a`와 같은지, `jazz.sh`·`tests/test_jazz.sh`는 #47 승인 해시·권한과 같은지, S2)와 워크플로·워크플로 스크립트에 실제 시스템 명령 이름이 없는지(S4)
 - `desktop`(macOS): `sidecar-unittest`(저장소 루트에서 fakebin을 PATH 맨 앞에 두고 `test_sidecar.py` 실행, M2a, S10·S11·S13·S19②), typecheck·lint·test·build
 - 게이트 `desktop-ok`·`test-ok`(`if: always()`): 건너뛴 job이 등급에 맞는지, 실패·취소가 없는지 확인. 나중에 브랜치 보호를 켜면 필수 체크는 `safety`·`desktop-ok`·`test-ok`만 지정합니다. 건너뛸 수 있는 `desktop`·`test (macos-latest)`를 필수로 두면 대기로 남거나 검증 없이 통과합니다
 - `test/workflows.test.ts`가 트리거·job 배선·S2·S3·S4를, `test/classifyChanges.test.ts`가 판별 스크립트(임시 git 저장소, rename·삭제·공백·한글 경로)를 고정합니다
