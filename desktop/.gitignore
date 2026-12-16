@@ -3,3 +3,5 @@ out/
 dist/
 .dev-home/
 *.tsbuildinfo
+test-results/
+playwright-report/
