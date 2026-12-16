@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest'
 
 const FAKEBIN = resolve(__dirname, '../dev/fakebin')
 // 이 이름들을 실행 인자로 쓰지 않습니다. 파일 존재·권한만 봅니다.
-const COMMANDS = [['launch', 'ctl'], ['pm', 'set'], ['osa', 'script']].map((p) => p.join(''))
+// M6 D8: jazz.sh 재생이 부르는 caffeinate도 fakebin 것이 먼저(S4 금지 이름은 아니라 그대로 씀)
+const COMMANDS = [...[['launch', 'ctl'], ['pm', 'set'], ['osa', 'script']].map((p) => p.join('')), 'caffeinate']
 
 /** PATH를 앞에서부터 훑어 처음 찾은 실행 파일 경로 (which와 같은 순서). */
 function firstOnPath(name: string): string | undefined {

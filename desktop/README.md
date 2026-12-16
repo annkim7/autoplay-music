@@ -99,6 +99,7 @@ env -i HOME="$PWD/desktop/.dev-home" PATH="$PWD/desktop/dev/fakebin:/usr/bin:/bi
 | `launchctl` | 기록만. `print`는 113(로드 안 됨), 나머지는 0 |
 | `pmset` | 기록만. `repeat …`은 상태 파일에 저장, `-g sched`는 마지막 값을 실제 출력 형식(`wakepoweron at 7:55AM every day`, 일부 요일은 `Some days`)으로 돌려줌 |
 | `osascript` | 기록만. 관리자 `do shell script "/usr/bin/pmset repeat …"`은 **실행하지 않고** 인자만 꺼내 가짜 `pmset`에 넘김. 다른 관리자 명령은 실패(1) |
+| `caffeinate` | 기록만 하고 바로 0으로 끝남(M6 D8). jazz.sh 재생의 `caffeinate -i -w $$`가 실제 잠자기 방지를 걸지 않게 함. 사이드카 시작 검사(`FAKE_COMMANDS`)에도 들어 있음 |
 
 - 기록 위치: `$JAZZ_FAKE_LOG`, 없으면 `desktop/.dev-home/calls.log`(fakebin 위치 기준, HOME과 무관). pmset 상태는 기록 파일 옆 `fake_pmset_repeat.txt`
 - `tests/fakebin`(기존 bash 테스트용)은 재사용하지 않고 건드리지 않습니다
@@ -241,7 +242,7 @@ env 키(ADR-0002 3절): sandbox는 `HOME`·`PATH`·`LOGNAME`·`USER`·`LANG` 5�
 | `full` | 그 밖(`desktop/`·`.github/`·`tests/`·레거시 파일·스크립트 등) | `safety` + `desktop`(macOS 전체) | ubuntu + macOS |
 
 - `safety`(ubuntu, 조건 없음): `legacy-unchanged`(기존 파일이 v4.0 `d48489a`와 같은지, `jazz.sh`·`tests/test_jazz.sh`는 #47 승인 해시·권한과 같은지, S2)와 워크플로·워크플로 스크립트에 실제 시스템 명령 이름이 없는지(S4)
-- `desktop`(macOS): `sidecar-unittest`(저장소 루트에서 fakebin을 PATH 맨 앞에 두고 `test_sidecar.py` 실행, M2a, S10·S11·S13·S19②), typecheck·lint·test·build
+- `desktop`(macOS): `sidecar-unittest`(저장소 루트에서 fakebin을 PATH 맨 앞에 두고 `test_sidecar.py` 실행, M2a, S10·S11·S13·S19②), typecheck·lint·test·build. **`main` push일 때만** 그 뒤에 `e2e-electron-binary`(Electron 실행 파일 복원)·`e2e`(Playwright, 브라우저 없음)·`e2e-artifacts`(실패할 때만 `test-results/`·`playwright-report/`, 7일) (M6, #57 D4=B)
 - 게이트 `desktop-ok`·`test-ok`(`if: always()`): 건너뛴 job이 등급에 맞는지, 실패·취소가 없는지 확인. 나중에 브랜치 보호를 켜면 필수 체크는 `safety`·`desktop-ok`·`test-ok`만 지정합니다. 건너뛸 수 있는 `desktop`·`test (macos-latest)`를 필수로 두면 대기로 남거나 검증 없이 통과합니다
 - `test/workflows.test.ts`가 트리거·job 배선·S2·S3·S4를, `test/classifyChanges.test.ts`가 판별 스크립트(임시 git 저장소, rename·삭제·공백·한글 경로)를 고정합니다
 
@@ -366,7 +367,7 @@ Playwright가 없으므로 `test/applySmoke.test.ts`가 **실제 sandbox 사이�
 - `delete warning cancel`: 이미 등록된 예약(임시 HOME plist) 중 하나를 지우고 적용 → 경고 → 취소 → POST·백업·launchctl 모두 0.
 - 확인: 백업 폴더가 생긴 뒤 409 → 확인 → 재전송, launchctl 기록은 모두 `com.jazzdev.jazz.*`, plist는 임시 HOME 안.
 - `/api/test`·`/api/stop`은 `jazz.sh`를 정리 대상 밖으로 띄우므로 통합 테스트에서 부르지 않고 `writeFlow.test.ts`(가짜 프록시)로만 확인합니다.
-- 실제 Electron 창을 띄우는 E2E(Playwright)는 M6 몫입니다.
+- 실제 Electron 창을 띄우는 E2E(Playwright)는 M6에서 생겼습니다(아래 "E2E (M6, Playwright)"). PR 필수 스모크는 계속 이 Vitest 테스트입니다.
 
 ### 알려진 한계 (M4)
 
@@ -484,8 +485,44 @@ DockController (dock.ts) · AppSettingsStore (appSettings.ts) · loginItem.ts
 5. 적용 중(확인 대화상자가 떠 있을 때) 정지를 누르면 "⏳ 적용이 끝나면 실행됩니다" → 대화상자를 닫은 뒤 실행되고 "✓ HH:MM 정지 실행됨", 설정 창 "최근 로그"에 `stop [...]` 줄. 증거는 `.dev-home/scripts/jazz.log`(탭 기록이 없으면 `jazz.sh`가 osascript를 부르지 않아 `calls.log`에는 남지 않음).
 6. "창 없이 시작"을 켜고 다시 실행 → 창 없이 메뉴 막대만.
 
+## E2E (M6, Playwright)
+
+패키징 전 앱(`out/` + node_modules의 Electron)을 테스트마다 임시 앱 루트에서 sandbox로 띄웁니다. 격리 방식·알려진 예외는 [안전 규칙 S4 "E2E 격리"](../docs/desktop/safety-rules.md#e2e-격리-s4-m6).
+
+### 로컬 실행 (`desktop/`에서)
+
+1. `npm run build` — E2E는 `out/`을 씁니다. 코드를 바꿨으면 다시 빌드하세요.
+2. Electron 실행 파일이 없으면 복원합니다: `node node_modules/electron/install.js` (`npm ci`가 설치 스크립트를 건너뛰면 `node_modules/electron/dist`·`path.txt`가 없습니다. 테스트는 내려받지 않고 이유를 말한 뒤 실패합니다)
+3. `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm run e2e` — 브라우저는 쓰지 않고 내려받지 않습니다(`npx playwright install`도 하지 않음).
+
+- 시간: 11개 약 17초(로컬, 2026-12-16).
+- `test-results/`·`playwright-report/`는 gitignore입니다.
+- 실행 전후로 실제 홈 스냅숏을 비교하면 macOS가 갱신하는 아래 파일만 바뀌어야 합니다(앱 데이터 아님): `~/Library/Preferences/com.github.Electron.plist`, `~/Library/Caches/com.apple.storekitagent/Cache.db-shm`·`-wal`, `~/Library/Preferences/com.apple.amsengagementd.plist`, `~/Library/Preferences/com.apple.MenuBarAgent.plist`. `CFFIXED_USER_HOME`은 cfprefsd가 따르지 않아 쓰지 않습니다.
+
+### 구성
+
+| 파일 | 내용 |
+|---|---|
+| `e2e/helpers/tempApp.ts` | 임시 앱 루트 만들기·지우기(접두사·tmpdir 확인) |
+| `e2e/helpers/fixtures.ts` | `test`: 테스트마다 임시 앱 루트, 실패해도 정리 |
+| `e2e/helpers/app.ts` | env를 처음부터 만듦(`HOME`·`PATH`·`JAZZ_DESKTOP_MODE=sandbox`·`JAZZ_TEST_RUN=1`, 필요하면 `JAZZ_E2E_TRAY_HOOK=1`), 시작 전·앱 안 단언, 실행·종료 |
+| `e2e/helpers/dialogStub.ts` | main에서 `dialog.showMessageBox`·`showErrorBox`를 스텁으로 바꾸고 호출 기록 |
+| `e2e/helpers/trayHook.ts` | D3 테스트 훅(패키징 전 + sandbox + 플래그일 때만)으로 Tray 재생·정지 |
+| `e2e/helpers/scenario.ts` | dev-home 픽스처(복사본·적용된 예약·broken·앱 설정), 신호로 푸는 osascript, UI 대기, CSP 수집 |
+| `e2e/smoke.spec.ts` | 창이 열림 |
+| `e2e/apply.spec.ts` | 1 `smoke: 409 cancel changes nothing`, 2 `delete warning cancel`, 3 409 확인 → 다시 전송·백업 |
+| `e2e/dialogs.spec.ts` | 4 대화상자 계약 |
+| `e2e/quit.spec.ts` | 5a 미저장 종료 취소, 5b 적용 중 종료 → 기다리기 |
+| `e2e/display.spec.ts` | 6a `no CSP violations`·초안/적용됨 표시, 6b broken 배너 |
+| `e2e/trayOnly.spec.ts` | 7 창 없이 시작 |
+| `e2e/trayPlayStop.spec.ts` | 8 `stop uses fakebin only`: Tray 재생 → 정지 |
+
+### CI
+
+기존 `desktop` job(등급 `full`)의 step으로 **`main` push에서만** 돕니다(PR에서는 돌지 않음, 2026-12-16 #57 D4=B). 실패할 때만 `test-results/`·`playwright-report/`를 7일 보관합니다. PR 필수 스모크는 Vitest `applySmoke.test.ts`입니다.
+
 ## 다음 마일스톤
 
 - **M5:** 남경 님 화면 확인(위 수동 확인), 리뷰 반영
-- **M6:** 실제 Electron E2E(Playwright), 실기기 확인
+- **M6:** M6a(Playwright E2E·CI·문서, 위 절)는 구현됨. M6b 실기기 확인은 패키징된 앱이 필요(electron-builder 별도 승인)
 - 전체 계획은 [결정 기록과 마일스톤](../docs/desktop/decisions.md)

@@ -189,6 +189,40 @@ describe('문서 전용 변경 배선 (#52)', () => {
     expect(gate).toContain('[ "$TEST" = success ]')
   })
 
+  it('M6: desktop job의 E2E step은 main push에서만, build 뒤, 브라우저 없이, 실패 때만 7일 업로드 (#57 D4=B)', () => {
+    const job = jobBlock(desktopYml, 'desktop')
+    const step = (name: string): string => new RegExp(`- name: ${name}\\n((?: {8}.*\\n)+)`).exec(job)?.[1] ?? ''
+    const MAIN_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+    const bin = step('e2e-electron-binary')
+    const e2e = step('e2e')
+    const up = step('e2e-artifacts')
+
+    // main push에서만(PR·다른 브랜치에서는 돌지 않음)
+    expect(bin).toContain(`        if: ${MAIN_PUSH}\n`)
+    expect(e2e).toContain(`        if: ${MAIN_PUSH}\n`)
+    expect(up).toContain(`        if: failure() && ${MAIN_PUSH}\n`)
+    // Electron 실행 파일 복원, 브라우저 다운로드 없음
+    expect(bin).toContain('        run: node node_modules/electron/install.js\n')
+    expect(e2e).toContain("          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'\n")
+    expect(e2e).toContain('        run: npm run e2e\n')
+    for (const y of [desktopYml, testYml]) expect(y).not.toMatch(/playwright install|install-deps|--with-deps/)
+    // 실패 때만, 1st-party upload-artifact, 7일, 결과 폴더 두 개
+    expect(up).toContain('        uses: actions/upload-artifact@v7\n')
+    expect(up).toContain('          retention-days: 7\n')
+    expect(up).toContain('            desktop/test-results/\n')
+    expect(up).toContain('            desktop/playwright-report/\n')
+
+    // 순서: build → 실행 파일 복원 → E2E → 업로드. E2E는 이 job(등급 full일 때만 도는 macOS job)에만 있음
+    const order = ['- run: npm run build', '- name: e2e-electron-binary', '- name: e2e\n', '- name: e2e-artifacts'].map((s) => job.indexOf(s))
+    expect(order.every((i) => i > 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toStrictEqual(order)
+    expect(desktopYml.split('npm run e2e').length - 1).toBe(1)
+    expect(job).toContain('npm run e2e')
+    expect(testYml).not.toContain('e2e')
+    // nightly(schedule) 없음(D4=B·D9). 트리거 자체는 위 "트리거" 테스트가 고정
+    for (const y of [desktopYml, testYml]) expect(y).not.toMatch(/^\s+schedule:/m)
+  })
+
   it('S3: test.yml의 test job steps와 macOS 주석은 원문 그대로', () => {
     const job = jobBlock(testYml, 'test')
     expect(job).toContain('        # macos: /bin/bash 3.2 — 한글 URL 인코딩 버그(#7)는 여기서만 재현됨\n')

@@ -52,7 +52,9 @@ PY = "/usr/bin/python3" if os.access("/usr/bin/python3", os.X_OK) else sys.execu
 _PW = pwd.getpwuid(os.getuid())
 REAL_HOME, REAL_USER = _PW.pw_dir, _PW.pw_name
 REAL_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"   # 실제 명령이 있는 PATH (찾기만 하고 실행하지 않음)
-COMMANDS = ("launchctl", "pmset", "osascript")
+COMMANDS = ("launchctl", "pmset", "osascript", "caffeinate")   # sidecar.FAKE_COMMANDS와 같아야 함(M6 D8: caffeinate)
+# fakebin 폴더의 파일 전부
+FAKEBIN_FILES = COMMANDS
 HANDSHAKE_KEYS = {"port", "token", "base", "pid", "location", "mode", "readonly"}
 
 STUB_OK = '''
@@ -292,6 +294,33 @@ class TestTripwire(Base):
 
     def test_command_missing_from_path(self):
         self.blocked(self.env(PATH=str(self.tmp / "empty")))
+
+    def test_fake_commands_match_this_list(self):
+        """M6 D8: 사이드카 검사 목록에 caffeinate가 들어 있고, 이 파일의 COMMANDS와 같음."""
+        self.assertEqual(sidecar.FAKE_COMMANDS, COMMANDS)
+        self.assertIn("caffeinate", sidecar.FAKE_COMMANDS)
+
+    def _fakebin_without_caffeinate(self):
+        fb = self.tmp / "fb-no-caff"
+        fb.mkdir()
+        for n in COMMANDS:
+            if n != "caffeinate":
+                shutil.copy2(str(FAKEBIN / n), str(fb / n))
+        return fb
+
+    def test_fakebin_without_caffeinate_real_one_on_path(self):
+        """M6 D8: fakebin에 caffeinate가 없어 PATH 뒤쪽의 실제 /usr/bin/caffeinate가 잡히면 거부(실행은 안 함)."""
+        fb = self._fakebin_without_caffeinate()
+        if shutil.which("caffeinate", path="/usr/bin:/bin") is None:
+            self.skipTest("/usr/bin/caffeinate 없음(macOS 아님)")
+        err = self.blocked(self.env(PATH="%s:/usr/bin:/bin" % fb), fakebin=fb)
+        self.assertIn("caffeinate가 --fakebin 밖", err)
+
+    def test_fakebin_without_caffeinate_not_on_path(self):
+        """M6 D8: PATH 어디에도 caffeinate가 없어도 거부."""
+        fb = self._fakebin_without_caffeinate()
+        err = self.blocked(self.env(PATH=str(fb)), fakebin=fb)
+        self.assertIn("PATH에서 caffeinate를 찾지 못했습니다", err)
 
     def test_fakebin_name_prefix_is_not_enough(self):
         """--fakebin=…/fb인데 실제 명령은 …/fb-evil에 있음 (문자열 prefix 비교면 통과했을 경우)."""
@@ -820,7 +849,8 @@ class TestFakebin(Base):
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
 
     def test_files_are_executable(self):
-        for n in COMMANDS:
+        self.assertEqual(sorted(p.name for p in FAKEBIN.iterdir()), sorted(FAKEBIN_FILES))
+        for n in FAKEBIN_FILES:
             mode = (FAKEBIN / n).stat().st_mode
             self.assertTrue(mode & stat.S_IXUSR, n)
             self.assertTrue((FAKEBIN / n).read_text().startswith("#!/bin/bash\n"), n)
@@ -869,6 +899,12 @@ class TestFakebin(Base):
         self.assertEqual(self.run_fake("launchctl", "bootstrap", "gui/501", "/tmp/x.plist").returncode, 0)
         self.assertEqual(self.run_fake("launchctl", "bootout", "gui/501/com.jazzdev.jazz.x").returncode, 0)
         self.assertEqual([c.split(" ")[1] for c in self.calls()], ["print", "bootstrap", "bootout"])
+
+    def test_caffeinate_records_and_exits_at_once(self):
+        """M6 D8: jazz.sh의 `caffeinate -i -w $$`를 기록만 하고 기다리지 않고 0으로 끝남(timeout 15초 안)."""
+        r = self.run_fake("caffeinate", "-i", "-w", str(os.getpid()))
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(self.calls(), ["caffeinate -i -w %d " % os.getpid()])
 
     def test_default_log_is_dev_home_next_to_fakebin(self):
         """JAZZ_FAKE_LOG가 없으면 <desktop>/.dev-home/calls.log (HOME과 무관). 복사본 폴더로 확인."""

@@ -16,3 +16,5 @@ const FAKEBIN = resolve(__dirname, '../dev/fakebin')
 
 process.env['HOME'] = mkdtempSync(join(tmpdir(), 'autoplay-jazz-test-home-'))
 process.env['PATH'] = [FAKEBIN, '/usr/bin', '/bin'].join(':')
+// M6 P1 결정 2: 테스트 표시. src/main/testGuards.ts가 이것을 보면 live 계열을 sandbox로 강제합니다.
+process.env['JAZZ_TEST_RUN'] = '1'
