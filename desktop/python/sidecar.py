@@ -33,7 +33,8 @@ EXIT_USAGE = 21         # 모드 인자 없음·인자 오류 (main의 버그)
 
 SANDBOX_USER = "jazzdev"                       # ADR-0002 9절 (Q9)
 SANDBOX_PREFIX = "com.%s.jazz." % SANDBOX_USER
-FAKE_COMMANDS = ("launchctl", "pmset", "osascript")
+# caffeinate: jazz.sh 재생이 부름(실제 명령이면 잠자기 방지가 실제로 걸림). M6 D8로 fakebin에 두고 검사에도 넣음
+FAKE_COMMANDS = ("launchctl", "pmset", "osascript", "caffeinate")
 # ④ 호환성 검사. ADR-0001의 세 가지에 사이드카가 직접 읽는 변수를 더함(없으면 사이드카가 동작할 수 없음)
 REQUIRED_ATTRS = ("location", "apply_confirmed", "H", "TOKEN", "PORT", "BASE", "AGENTS", "PREFIX")
 
@@ -195,7 +196,7 @@ def preflight(args, environ, home):
     else:
         home_ok = True
 
-    # 1. launchctl·pmset·osascript가 모두 --fakebin 안
+    # 1. launchctl·pmset·osascript·caffeinate가 모두 --fakebin 안(FAKE_COMMANDS)
     fakebin_rp = _real(args["fakebin"])
     if not os.path.isdir(fakebin_rp):
         problems.append("--fakebin 폴더가 없습니다")

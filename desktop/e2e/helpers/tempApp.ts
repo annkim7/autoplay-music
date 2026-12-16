@@ -16,7 +16,7 @@
  * 실제 홈 경로를 코드에 쓰지 않습니다. 실제 LaunchAgents·alarms.json·state/·pmset은 열지 않습니다.
  * 이 파일은 child_process를 import하지 않습니다(S7 lint 적용 대상).
  */
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, sep } from 'node:path'
 import { spawnChild } from '../../src/main/proc'
@@ -24,7 +24,8 @@ import { buildSidecarLaunch } from '../../src/main/safety'
 import { DESKTOP, LANG, PYTHON, waitExit } from '../../test/helpers/sandbox'
 
 const ROOT_PREFIX = 'autoplay-jazz-e2e-'
-const FAKEBIN_NAMES = ['launchctl', 'osascript', 'pmset'] as const
+/** 레포 dev/fakebin의 파일 전부(M6 D8: caffeinate 추가). 레포 폴더와 다르면 makeTempApp이 실패합니다 */
+export const FAKEBIN_NAMES = ['caffeinate', 'launchctl', 'osascript', 'pmset'] as const
 
 export interface TempApp {
   /** 임시 앱 루트(realpath). Electron에 앱 경로로 넘깁니다 → getAppPath() */
@@ -71,6 +72,10 @@ export async function makeTempApp(): Promise<TempApp> {
     copyFileSync(join(DESKTOP, 'python', 'sidecar.py'), join(root, 'python', 'sidecar.py'))
 
     const fakebin = join(root, 'dev', 'fakebin')
+    const repoNames = readdirSync(join(DESKTOP, 'dev', 'fakebin')).sort()
+    if (JSON.stringify(repoNames) !== JSON.stringify([...FAKEBIN_NAMES].sort())) {
+      throw new Error(`dev/fakebin 목록이 FAKEBIN_NAMES와 다릅니다: ${repoNames.join(', ')}`)
+    }
     mkdirSync(fakebin, { recursive: true })
     for (const name of FAKEBIN_NAMES) {
       copyFileSync(join(DESKTOP, 'dev', 'fakebin', name), join(fakebin, name))

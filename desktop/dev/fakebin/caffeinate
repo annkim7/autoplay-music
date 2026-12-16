@@ -1,0 +1,9 @@
+#!/bin/bash
+# 가짜 caffeinate (ADR-0002, sandbox 전용, M6 D8). 기록만 하고 바로 끝납니다. 잠자기 방지를 실제로 걸지 않습니다.
+# jazz.sh는 재생할 때 `caffeinate -i -w $$ &`로 부릅니다. 실제 명령은 jazz.sh가 끝날 때까지 남지만, 이 가짜는 기다리지 않습니다.
+# 기록 위치: $JAZZ_FAKE_LOG, 없으면 desktop/.dev-home/calls.log
+here=$(cd "$(dirname "$0")" && pwd)
+log="${JAZZ_FAKE_LOG:-$here/../../.dev-home/calls.log}"
+mkdir -p "$(dirname "$log")"
+printf 'caffeinate %s\n' "$(printf '%s ' "$@" | tr '\n' ' ')" >> "$log"
+exit 0

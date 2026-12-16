@@ -11,6 +11,7 @@ import { ApiProxy, getWith, verifyPing } from './apiProxy'
 import { AppSettingsStore } from './appSettings'
 import { AppStateStore } from './appState'
 import { BackupStore, backupRoot } from './backup'
+import { devHomeOf, devPathOverrides } from './devPaths'
 import { createDialogs } from './dialogs'
 import { DockController } from './dock'
 import { allowedWriteRoots, FsGuard, realpathNearest } from './fsGuard'
@@ -26,6 +27,7 @@ import { DraftGuard, QuitController } from './quitGuard'
 import { buildSidecarLaunch, MODE_ENV, resolveMode } from './safety'
 import type { SidecarLaunch } from './safety'
 import { SidecarManager } from './sidecarManager'
+import { assertLiveAllowed, createE2ETrayHook, E2E_TRAY_HOOK_GLOBAL, e2eTrayHookEnabled, guardModeForTest } from './testGuards'
 import { TrayController } from './trayController'
 import { toElectronTemplate } from './trayElectron'
 import type { TrayViewPort } from './trayElectron'
@@ -41,9 +43,10 @@ const rendererFileUrl = pathToFileURL(rendererIndex).href
 
 // 패키징 전에는 userData를 desktop/.dev-home 아래로 분리합니다(ADR-0002 8절, S18·S20).
 // 개발 빌드가 실제 ~/Library/Application Support/Autoplay Jazz/를 쓰지 않게 하기 위함입니다.
-// **단일 인스턴스 잠금보다 먼저** 해야 합니다: 잠금 파일(SingletonLock 등)이 userData 폴더에 생기기 때문입니다.
-if (!app.isPackaged) {
-  app.setPath('userData', join(app.getAppPath(), '.dev-home', 'userData'))
+// M6 P1 결정 3: Chromium 부가 폴더 crashDumps·logs도 같은 시점에 .dev-home 아래로(devPaths.ts). 패키징된 앱은 빈 목록.
+// **app ready 전, 단일 인스턴스 잠금보다 먼저** 해야 합니다: 잠금 파일(SingletonLock 등)이 userData 폴더에 생기기 때문입니다.
+for (const [name, p] of devPathOverrides({ packaged: app.isPackaged, appPath: app.getAppPath() })) {
+  app.setPath(name, p)
 }
 
 // 앱 중복 실행 방지(ADR-0001 5절 "앱 종료"). 두 번째 인스턴스는 사이드카를 띄우기 전에 끝냅니다.
@@ -161,6 +164,9 @@ function planLaunch(mode: AppMode): Planned {
   }
   // live 계열: 실제 계정의 홈·이름. 이 경로는 테스트에서 실행되지 않습니다(S4). 판단 규칙은 launchPlan.ts(순수 함수).
   const me = userInfo()
+  // M6 P1 결정 2: 테스트 중이면 실제 LaunchAgents를 읽기 전에 던짐(startApp의 guardModeForTest에 이은 두 번째 확인).
+  // 패키징된 앱에서는 아무것도 하지 않습니다(testGuards.ts).
+  assertLiveAllowed({ packaged: app.isPackaged, mode, env: process.env, passwdHome: me.homedir })
   const realpath = (p: string): string => realpathNearest(p)
   const live = decideLiveLocation(readLaunchAgents(join(me.homedir, 'Library', 'LaunchAgents')), { home: me.homedir, realpath })
   return planLiveLaunch(mode, live, {
@@ -195,7 +201,13 @@ function createTrayView(): TrayViewPort | undefined {
 
 /** startApp 결과: 시작할 때 창을 만들지(Tray 전용 시작이 아니거나 Tray를 못 만들었으면 만듦) */
 function startApp(): { openWindow: boolean } {
-  const decision = resolveMode({ packaged: app.isPackaged, envMode: process.env[MODE_ENV] })
+  // M6 P1 결정 2: 패키징 전 + 테스트 표시(또는 HOME≠계정 홈)이면 live 계열을 sandbox로 강제(S6과 같은 fail-safe 방향).
+  // 패키징된 앱은 resolveMode 결과 그대로(testGuards.ts). passwd 홈은 비교에만 씀
+  const decision = guardModeForTest(resolveMode({ packaged: app.isPackaged, envMode: process.env[MODE_ENV] }), {
+    packaged: app.isPackaged,
+    env: process.env,
+    passwdHome: userInfo().homedir,
+  })
   if (decision.forced) console.warn(`mode: ${decision.forced}`)
 
   let plan: Planned
@@ -232,7 +244,7 @@ function startApp(): { openWindow: boolean } {
   })
 
   // S18: 적용 전 자동 백업. 쓰기·지우기는 FsGuard로만(S20). 패키징 전 userData는 .dev-home 아래(파일 위쪽 setPath).
-  const devHome = app.isPackaged ? undefined : join(app.getAppPath(), '.dev-home')
+  const devHome = app.isPackaged ? undefined : devHomeOf(app.getAppPath())
   const userData = app.getPath('userData')
   let guard: FsGuard | undefined
   let backups: BackupStore | undefined
@@ -264,7 +276,9 @@ function startApp(): { openWindow: boolean } {
         const devHomeDir = join(app.getAppPath(), '.dev-home')
         return readLaunchAgentsStrict(join(devHomeDir, 'Library', 'LaunchAgents'), { confineTo: devHomeDir })
       }
-      return readLaunchAgentsStrict(join(userInfo().homedir, 'Library', 'LaunchAgents'))
+      const home = userInfo().homedir
+      assertLiveAllowed({ packaged: app.isPackaged, mode, env: process.env, passwdHome: home }) // M6 P1 결정 2
+      return readLaunchAgentsStrict(join(home, 'Library', 'LaunchAgents'))
     },
     onBackup: (dir) => store.setLastBackup(dir),
     // 409 확인에서 취소하면 그 적용을 위해 만든 백업 하나만 지움(2026-12-08 결정, FsGuard 경유)
@@ -312,6 +326,12 @@ function startApp(): { openWindow: boolean } {
     log: (s) => console.error(s),
   })
   trayCtl = ctl
+  // M6 D3: E2E 전용 Tray 훅. env 플래그 '1' **그리고** 패키징 전 **그리고** 실제 모드 sandbox일 때만 전역에 겁니다.
+  // 패키징된 앱·live 계열·플래그 없음에서는 전역 이름이 생기지 않습니다(testGuards.ts, test/testGuards.test.ts).
+  if (e2eTrayHookEnabled({ packaged: app.isPackaged, mode, env: process.env })) {
+    console.warn('e2e: Tray 테스트 훅을 켰습니다(패키징 전 sandbox 전용)')
+    ;(globalThis as Record<string, unknown>)[E2E_TRAY_HOOK_GLOBAL] = createE2ETrayHook(() => trayCtl)
+  }
   settings.onChange((next, before) => {
     onLoginItemChanged(loginPort, before.loginItem, next.loginItem)
     ctl.render() // 메뉴 막대 시각 표시

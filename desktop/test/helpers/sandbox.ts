@@ -52,7 +52,8 @@ export const SLOW_MARK = 'slow-osascript-begin'
 export function copyFakebin(root: string, slowOsascriptSec?: number): string {
   const dir = join(root, 'fakebin')
   mkdirSync(dir)
-  for (const name of ['launchctl', 'pmset', 'osascript']) {
+  // M6 D8: caffeinate도 복사(jazz.sh 재생이 실제 명령을 부르지 않게)
+  for (const name of ['launchctl', 'pmset', 'osascript', 'caffeinate']) {
     const dst = join(dir, slowOsascriptSec !== undefined && name === 'osascript' ? 'osascript.real' : name)
     copyFileSync(join(REPO_FAKEBIN, name), dst)
     chmodSync(dst, 0o755)

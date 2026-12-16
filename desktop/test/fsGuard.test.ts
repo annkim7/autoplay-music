@@ -221,14 +221,7 @@ describe('fsGuard (S20)', () => {
     expect(allowedWriteRoots({ packaged: true, userData: '/u/data', tmp })).toStrictEqual(['/u/data', '/tmp'])
   })
 
-  it('index.ts: userData를 .dev-home으로 옮긴 뒤에 단일 인스턴스 잠금 (잠금 파일이 userData에 생김, S18)', () => {
-    const src = readFileSync(resolve(__dirname, '../src/main/index.ts'), 'utf8')
-    const setPath = src.indexOf("app.setPath('userData', join(app.getAppPath(), '.dev-home', 'userData'))")
-    const lock = src.indexOf('app.requestSingleInstanceLock()')
-    expect(setPath).toBeGreaterThan(0)
-    expect(lock).toBeGreaterThan(setPath)
-    expect(src.indexOf('requestSingleInstanceLock')).toBeGreaterThan(setPath) // 주석·다른 호출도 앞에 없음
-  })
+  // index.ts의 userData 이동·단일 인스턴스 잠금 순서(S18) 원문 검사는 devPaths.test.ts로 옮김(M6 P1)
 
   it('src/main에서 fs 쓰기 경로를 쓰는 파일은 fsGuard.ts뿐', () => {
     const dir = resolve(__dirname, '../src/main')
