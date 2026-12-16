@@ -166,7 +166,7 @@ function planLaunch(mode: AppMode): Planned {
   const me = userInfo()
   // M6 P1 결정 2: 테스트 중이면 실제 LaunchAgents를 읽기 전에 던짐(startApp의 guardModeForTest에 이은 두 번째 확인).
   // 패키징된 앱에서는 아무것도 하지 않습니다(testGuards.ts).
-  assertLiveAllowed({ packaged: app.isPackaged, mode, env: process.env, passwdHome: me.homedir })
+  assertLiveAllowed({ packaged: app.isPackaged, mode, env: process.env, accountHome: me.homedir })
   const realpath = (p: string): string => realpathNearest(p)
   const live = decideLiveLocation(readLaunchAgents(join(me.homedir, 'Library', 'LaunchAgents')), { home: me.homedir, realpath })
   return planLiveLaunch(mode, live, {
@@ -206,7 +206,7 @@ function startApp(): { openWindow: boolean } {
   const decision = guardModeForTest(resolveMode({ packaged: app.isPackaged, envMode: process.env[MODE_ENV] }), {
     packaged: app.isPackaged,
     env: process.env,
-    passwdHome: userInfo().homedir,
+    accountHome: userInfo().homedir,
   })
   if (decision.forced) console.warn(`mode: ${decision.forced}`)
 
@@ -277,7 +277,7 @@ function startApp(): { openWindow: boolean } {
         return readLaunchAgentsStrict(join(devHomeDir, 'Library', 'LaunchAgents'), { confineTo: devHomeDir })
       }
       const home = userInfo().homedir
-      assertLiveAllowed({ packaged: app.isPackaged, mode, env: process.env, passwdHome: home }) // M6 P1 결정 2
+      assertLiveAllowed({ packaged: app.isPackaged, mode, env: process.env, accountHome: home }) // M6 P1 결정 2
       return readLaunchAgentsStrict(join(home, 'Library', 'LaunchAgents'))
     },
     onBackup: (dir) => store.setLastBackup(dir),

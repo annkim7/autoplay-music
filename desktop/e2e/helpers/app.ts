@@ -48,7 +48,7 @@ export function assertBeforeLaunch(tmp: TempApp, env: Record<string, string>, op
   expect(env[MODE_ENV]).toBe('sandbox')
   expect(resolveMode({ packaged: false, envMode: env[MODE_ENV] })).toStrictEqual({ mode: 'sandbox' })
   // 앱 안의 가드를 거쳐도 sandbox(가드는 live 계열만 건드림)
-  expect(guardModeForTest({ mode: 'sandbox' }, { packaged: false, env, passwdHome: '/' })).toStrictEqual({ mode: 'sandbox' })
+  expect(guardModeForTest({ mode: 'sandbox' }, { packaged: false, env, accountHome: '/' })).toStrictEqual({ mode: 'sandbox' })
   expect(e2eTrayHookEnabled({ packaged: false, mode: 'sandbox', env })).toBe(opts.trayHook === true)
   const keys = ['HOME', 'PATH', MODE_ENV, TEST_RUN_ENV, ...(opts.trayHook ? [E2E_TRAY_HOOK_ENV] : [])]
   expect(Object.keys(env).sort()).toStrictEqual(keys.sort())

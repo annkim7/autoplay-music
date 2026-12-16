@@ -52,11 +52,11 @@ const trimSlash = (p: string): string => (p.length > 1 && p.endsWith('/') ? p.sl
  * live 계열을 테스트 중이라 막아야 하면 그 이유, 아니면 undefined.
  * `packaged`면 항상 undefined(운영 동작 불변). sandbox는 실제 경로를 쓰지 않으므로 대상이 아닙니다.
  */
-export function liveBlockedForTest(input: { packaged: boolean; mode: AppMode; env: Env; passwdHome: string }): string | undefined {
+export function liveBlockedForTest(input: { packaged: boolean; mode: AppMode; env: Env; accountHome: string }): string | undefined {
   if (input.packaged || input.mode === 'sandbox') return undefined
   const reasons = testMarkers(input.env)
   const home = input.env['HOME']
-  if (home === undefined || home === '' || !posix.isAbsolute(home) || posix.normalize(trimSlash(home)) !== posix.normalize(trimSlash(input.passwdHome))) {
+  if (home === undefined || home === '' || !posix.isAbsolute(home) || posix.normalize(trimSlash(home)) !== posix.normalize(trimSlash(input.accountHome))) {
     reasons.push('HOME이 계정 홈과 다름')
   }
   if (reasons.length === 0) return undefined
@@ -66,7 +66,7 @@ export function liveBlockedForTest(input: { packaged: boolean; mode: AppMode; en
 /** resolveMode 결과에 live 가드를 씌웁니다. 막히면 sandbox + forced 문장(S6 fail-safe와 같은 방향) */
 export function guardModeForTest<D extends { readonly mode: AppMode; readonly forced?: string }>(
   decision: D,
-  ctx: { packaged: boolean; env: Env; passwdHome: string },
+  ctx: { packaged: boolean; env: Env; accountHome: string },
 ): { mode: AppMode; forced?: string } {
   const why = liveBlockedForTest({ ...ctx, mode: decision.mode })
   if (!why) return decision.forced ? { mode: decision.mode, forced: decision.forced } : { mode: decision.mode }
@@ -74,7 +74,7 @@ export function guardModeForTest<D extends { readonly mode: AppMode; readonly fo
 }
 
 /** planLaunch live 분기의 두 번째 확인. 실제 계정 경로를 읽기 **전에** 부릅니다. 막히면 던집니다 */
-export function assertLiveAllowed(input: { packaged: boolean; mode: AppMode; env: Env; passwdHome: string }): void {
+export function assertLiveAllowed(input: { packaged: boolean; mode: AppMode; env: Env; accountHome: string }): void {
   const why = liveBlockedForTest(input)
   if (why) throw new Error(why)
 }

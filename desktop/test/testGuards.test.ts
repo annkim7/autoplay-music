@@ -42,27 +42,27 @@ describe('결정 2: liveBlockedForTest', () => {
   it('패키징된 앱은 어떤 env여도 막지 않음(운영 동작 불변)', () => {
     for (const mode of modes) {
       const env = { [TEST_RUN_ENV]: '1', VITEST: 'true', HOME: '/tmp/x' }
-      expect(liveBlockedForTest({ packaged: true, mode, env, passwdHome: HOME })).toBeUndefined()
+      expect(liveBlockedForTest({ packaged: true, mode, env, accountHome: HOME })).toBeUndefined()
     }
   })
 
   it('sandbox는 실제 경로를 쓰지 않으므로 대상이 아님', () => {
-    expect(liveBlockedForTest({ packaged: false, mode: 'sandbox', env: { [TEST_RUN_ENV]: '1' }, passwdHome: HOME })).toBeUndefined()
+    expect(liveBlockedForTest({ packaged: false, mode: 'sandbox', env: { [TEST_RUN_ENV]: '1' }, accountHome: HOME })).toBeUndefined()
   })
 
   it('패키징 전 live-readonly: 사람이 띄운 개발 실행은 허용', () => {
-    expect(liveBlockedForTest({ packaged: false, mode: 'live-readonly', env: humanEnv, passwdHome: HOME })).toBeUndefined()
-    expect(liveBlockedForTest({ packaged: false, mode: 'live-readonly', env: { HOME: `${HOME}/` }, passwdHome: HOME })).toBeUndefined()
+    expect(liveBlockedForTest({ packaged: false, mode: 'live-readonly', env: humanEnv, accountHome: HOME })).toBeUndefined()
+    expect(liveBlockedForTest({ packaged: false, mode: 'live-readonly', env: { HOME: `${HOME}/` }, accountHome: HOME })).toBeUndefined()
   })
 
   it.each([TEST_RUN_ENV, 'VITEST', 'VITEST_WORKER_ID', 'TEST_WORKER_INDEX'])('패키징 전 live-readonly + %s → 막음', (k) => {
-    const why = liveBlockedForTest({ packaged: false, mode: 'live-readonly', env: { ...humanEnv, [k]: '1' }, passwdHome: HOME })
+    const why = liveBlockedForTest({ packaged: false, mode: 'live-readonly', env: { ...humanEnv, [k]: '1' }, accountHome: HOME })
     expect(why).toContain(k)
     expect(why).toContain('sandbox')
   })
 
   it('패키징 전 live-readonly + NODE_ENV=test → 막음', () => {
-    expect(liveBlockedForTest({ packaged: false, mode: 'live-readonly', env: { ...humanEnv, NODE_ENV: 'test' }, passwdHome: HOME })).toContain(
+    expect(liveBlockedForTest({ packaged: false, mode: 'live-readonly', env: { ...humanEnv, NODE_ENV: 'test' }, accountHome: HOME })).toContain(
       'NODE_ENV=test',
     )
   })
@@ -75,16 +75,16 @@ describe('결정 2: liveBlockedForTest', () => {
     ['접두사만 같음', `${HOME}-evil`],
   ])('패키징 전 live-readonly + HOME이 %s → 표시가 없어도 막음', (_, home) => {
     const env = home === undefined ? {} : { HOME: home }
-    expect(liveBlockedForTest({ packaged: false, mode: 'live-readonly', env, passwdHome: HOME })).toContain('HOME')
+    expect(liveBlockedForTest({ packaged: false, mode: 'live-readonly', env, accountHome: HOME })).toContain('HOME')
   })
 
   it('패키징 전 live(가상의 입력)도 같은 규칙', () => {
-    expect(liveBlockedForTest({ packaged: false, mode: 'live', env: { ...humanEnv, [TEST_RUN_ENV]: '1' }, passwdHome: HOME })).toBeDefined()
+    expect(liveBlockedForTest({ packaged: false, mode: 'live', env: { ...humanEnv, [TEST_RUN_ENV]: '1' }, accountHome: HOME })).toBeDefined()
   })
 })
 
 describe('결정 2: guardModeForTest', () => {
-  const ctxTest = { packaged: false, env: { ...humanEnv, [TEST_RUN_ENV]: '1' }, passwdHome: HOME }
+  const ctxTest = { packaged: false, env: { ...humanEnv, [TEST_RUN_ENV]: '1' }, accountHome: HOME }
 
   it('막히면 sandbox로 강제하고 이유를 forced에 붙임(기존 forced 유지)', () => {
     const g = guardModeForTest({ mode: 'live-readonly' }, ctxTest)
@@ -101,7 +101,7 @@ describe('결정 2: guardModeForTest', () => {
       forced: 'x',
     })
     expect(guardModeForTest({ mode: 'sandbox' }, ctxTest)).toStrictEqual({ mode: 'sandbox' })
-    expect(guardModeForTest({ mode: 'live-readonly' }, { packaged: false, env: humanEnv, passwdHome: HOME })).toStrictEqual({
+    expect(guardModeForTest({ mode: 'live-readonly' }, { packaged: false, env: humanEnv, accountHome: HOME })).toStrictEqual({
       mode: 'live-readonly',
     })
   })
@@ -110,10 +110,10 @@ describe('결정 2: guardModeForTest', () => {
 describe('결정 2: assertLiveAllowed', () => {
   it('막히면 던지고, 아니면 통과', () => {
     expect(() =>
-      assertLiveAllowed({ packaged: false, mode: 'live-readonly', env: { ...humanEnv, VITEST: 'true' }, passwdHome: HOME }),
+      assertLiveAllowed({ packaged: false, mode: 'live-readonly', env: { ...humanEnv, VITEST: 'true' }, accountHome: HOME }),
     ).toThrow(/sandbox/)
-    expect(() => assertLiveAllowed({ packaged: true, mode: 'live', env: { VITEST: 'true' }, passwdHome: HOME })).not.toThrow()
-    expect(() => assertLiveAllowed({ packaged: false, mode: 'live-readonly', env: humanEnv, passwdHome: HOME })).not.toThrow()
+    expect(() => assertLiveAllowed({ packaged: true, mode: 'live', env: { VITEST: 'true' }, accountHome: HOME })).not.toThrow()
+    expect(() => assertLiveAllowed({ packaged: false, mode: 'live-readonly', env: humanEnv, accountHome: HOME })).not.toThrow()
   })
 })
 
