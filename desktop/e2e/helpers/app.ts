@@ -120,6 +120,7 @@ export async function assertInApp(app: ElectronApplication, tmp: TempApp, opts: 
 
 /** 정상 종료(app.quit)를 기다리고, 시간 안에 안 끝나면 프로세스를 죽입니다. 정상 종료였는지 돌려줍니다. */
 export async function closeApp(e: ElectronApplication): Promise<boolean> {
+  if (hasExited(e)) return true // 시나리오가 이미 종료시킴(종료 흐름 E2E)
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<'timeout'>((res) => {
     timer = setTimeout(() => res('timeout'), CLOSE_TIMEOUT_MS)
@@ -131,6 +132,25 @@ export async function closeApp(e: ElectronApplication): Promise<boolean> {
     return false
   }
   return true
+}
+
+/** Electron 프로세스가 끝났는지 */
+export function hasExited(e: ElectronApplication): boolean {
+  const p = e.process()
+  return p.exitCode !== null || p.signalCode !== null
+}
+
+/** 앱이 스스로 끝날 때까지 기다림. 시간 안에 끝나면 종료 코드, 아니면 undefined(죽이지 않음, closeApp이 정리) */
+export async function waitForExit(e: ElectronApplication, ms: number): Promise<number | null | undefined> {
+  const p = e.process()
+  if (hasExited(e)) return p.exitCode
+  return new Promise((res) => {
+    const timer = setTimeout(() => res(undefined), ms)
+    p.once('exit', (code) => {
+      clearTimeout(timer)
+      res(code)
+    })
+  })
 }
 
 /** 가짜 명령 기록(<root>/.dev-home/calls.log). 없으면 빈 배열 */
