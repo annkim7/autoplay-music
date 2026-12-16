@@ -136,6 +136,29 @@ jobs:
       - run: npm test
       - run: npm run build
 
+      # M6(#57 D4=B): 실제 창 Playwright E2E(desktop/e2e). main push에서만 돌고 PR에서는 돌지 않습니다(nightly 없음, D9).
+      # PR 필수 스모크는 위 npm test의 applySmoke.test.ts입니다. E2E는 build가 만든 out/을 씁니다.
+      # npm ci가 Electron 설치 스크립트를 건너뛰면 실행 파일이 없으므로 먼저 복원합니다(브라우저는 내려받지 않음).
+      - name: e2e-electron-binary
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: node node_modules/electron/install.js
+      - name: e2e
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: npm run e2e
+      # 실패할 때만 결과를 올리고 7일 보관합니다(경로는 저장소 루트 기준).
+      - name: e2e-artifacts
+        if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-results
+          path: |
+            desktop/test-results/
+            desktop/playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
+
   # 게이트: 나중에 필수 체크로 쓸 job. 건너뛴 job(skipped)은 등급에 맞을 때만 통과로 봅니다.
   desktop-ok:
     needs: [changes, safety, doc-tests, desktop]

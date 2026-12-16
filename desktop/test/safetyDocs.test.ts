@@ -6,7 +6,7 @@
  * 표를 통째로 파싱하지 않고 M2b·M3·M4·M5가 구현한 (규칙, 파일, 이름) 목록을 여기 둡니다. 빠진 것:
  * - S1 `globalSetup › realSystemUntouched`: 비교 함수만 만들고 실제 경로 배선은 하지 않음(남경 님 결정 사항)
  * - S11 `test_sidecar.py › …`, S19 `test_sidecar.py › test_readonly_rejects_post`: M2a(unittest)
- * - S23 E2E `no CSP violations`: 실제 Electron E2E(M6)
+ * S23 E2E `no CSP violations`는 M6부터 실제 창 Playwright 테스트(e2e/display.spec.ts)로 확인합니다(아래 M6_E2E).
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -62,6 +62,17 @@ const M4_E2E: Array<[rule: string, file: string, name: string]> = [
   ['S24', 'tray.test.ts', 'stop uses fakebin only'],
 ]
 
+/**
+ * M6(#57): 표의 `E2E \`이름\``이 실제 창 Playwright 테스트로도 있음. Playwright 제목은 `'<번호>. <이름> …'` 형식이라
+ * `test('`로 시작하는 줄에 `. <이름> `이 있는지 봅니다. PR 필수는 위 M4_E2E(Vitest)가 계속 맡습니다.
+ */
+const M6_E2E: Array<[rule: string, spec: string, name: string]> = [
+  ['S15', 'apply.spec.ts', 'smoke: 409 cancel changes nothing'],
+  ['S17', 'apply.spec.ts', 'delete warning cancel'],
+  ['S23', 'display.spec.ts', 'no CSP violations'],
+  ['S24', 'trayPlayStop.spec.ts', 'stop uses fakebin only'],
+]
+
 describe('safety-rules.md의 M2b·M3·M4·M5 테스트 이름', () => {
   it.each([...M2B, ...M3, ...M4, ...M5])('%s: %s › %s', (rule, file, name) => {
     const row = rows.find((r) => r.startsWith(`| **${rule}** |`))
@@ -78,5 +89,14 @@ describe('safety-rules.md의 M2b·M3·M4·M5 테스트 이름', () => {
     expect(row).toContain(`E2E \`${name}\``)
     const src = readFileSync(resolve(__dirname, file), 'utf8')
     expect(src, `${file}에 it('${name}')`).toContain(`'${name}'`)
+  })
+
+  it.each(M6_E2E)('M6 %s: Playwright e2e/%s › %s', (rule, spec, name) => {
+    const row = rows.find((r) => r.startsWith(`| **${rule}** |`))
+    expect(row, `${rule} 행`).toBeDefined()
+    expect(row).toContain(`E2E \`${name}\``)
+    const src = readFileSync(resolve(__dirname, '../e2e', spec), 'utf8')
+    const titles = src.split('\n').filter((l) => l.startsWith("test('"))
+    expect(titles.some((l) => l.includes(`. ${name} `)), `e2e/${spec}에 test('<번호>. ${name} …')`).toBe(true)
   })
 })

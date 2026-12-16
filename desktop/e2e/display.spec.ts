@@ -10,7 +10,7 @@ import { dialogCalls } from './helpers/dialogStub'
 import { expect, test } from './helpers/fixtures'
 import { banner, draftTags, ipcBarrier, markBroken, openForm, outcome, P, watchCsp, withApp } from './helpers/scenario'
 
-test('6a. 초안·적용됨 표시와 배너가 적용 전후로 바뀌고 CSP 위반 0', async ({ tempApp: tmp }) => {
+test('6a. no CSP violations — 초안·적용됨 표시와 배너가 적용 전후로 바뀌고 CSP 위반 0', async ({ tempApp: tmp }) => {
   await withApp(tmp, {}, async (app) => {
     const csp = watchCsp(await app.firstWindow())
     const win = await openForm(app)

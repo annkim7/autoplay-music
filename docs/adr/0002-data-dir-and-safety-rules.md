@@ -44,7 +44,7 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 
 | 모드 | 대상 폴더(`--base`) | HOME / PATH / 사용자 | launchd·pmset | 진입 조건 |
 |---|---|---|---|---|
-| `sandbox` (개발 기본) | `desktop/.dev-home/scripts/` (gitignore). worktree의 Python·bash·HTML 파일을 **복사**해 둠. 심볼릭 링크는 `resolve()`하면 worktree를 가리키므로(`:15`) 쓰지 않음 | `HOME=desktop/.dev-home`, `PATH=desktop/dev/fakebin:/usr/bin:/bin`, `LOGNAME=USER=jazzdev` | 가짜 `launchctl`·`pmset`·`osascript`가 `.dev-home/calls.log`에 기록만 함 | `!app.isPackaged`이면 기본 |
+| `sandbox` (개발 기본) | `desktop/.dev-home/scripts/` (gitignore). worktree의 Python·bash·HTML 파일을 **복사**해 둠. 심볼릭 링크는 `resolve()`하면 worktree를 가리키므로(`:15`) 쓰지 않음 | `HOME=desktop/.dev-home`, `PATH=desktop/dev/fakebin:/usr/bin:/bin`, `LOGNAME=USER=jazzdev` | 가짜 `launchctl`·`pmset`·`osascript`·`caffeinate`가 `.dev-home/calls.log`에 기록만 함(`caffeinate`는 M6 D8로 추가: jazz.sh 재생의 `caffeinate -i -w $$`를 기록하고 기다리지 않고 바로 끝남) | `!app.isPackaged`이면 기본 |
 | `live-readonly` (개발 중 실제 데이터 보기) | 실제 설치 위치 | 실제 값 | main 프록시가 `save`·`apply`·`test`·`stop`을 **모두 거부**, 사이드카 `--readonly`도 POST를 403으로 거부, `spawnChild`는 `jazz.sh` 실행 자체를 거부(Tray 재생·정지 비활성) | 개발 빌드 + `JAZZ_DESKTOP_MODE=live-readonly` |
 | `live` (배포) | 실제 설치 위치 (아래 4절) | 실제 값 | 실제로 실행 | **`app.isPackaged === true`일 때만** |
 
@@ -82,7 +82,7 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 [ADR-0001](0001-electron-python-communication.md)의 실행 순서 ②·⑤입니다. 하나라도 어긋나면 종료 20으로 끝나고 서버를 띄우지 않습니다.
 
 **import 전 (환경변수와 경로로 검사. 파일시스템은 sandbox HOME 쪽만 봄)**
-1. `shutil.which()`로 찾은 `launchctl`·`pmset`·`osascript`가 **모두** `--fakebin` 폴더 안에 있음
+1. `shutil.which()`로 찾은 `launchctl`·`pmset`·`osascript`·`caffeinate`가 **모두** `--fakebin` 폴더 안에 있음(`sidecar.py`의 `FAKE_COMMANDS`. `caffeinate`는 2026-12-16 #57 D8로 추가: 없으면 재생할 때 실제 잠자기 방지가 걸리므로)
 2. `os.environ["HOME"]`이 실제 홈(`pwd.getpwuid(os.getuid()).pw_dir`)과 다름 (stat 전 경로 문자열과 realpath로 두 번, **대소문자 무시**. realpath는 대소문자를 정규화하지 않아 `HOME=/Users/<대소문자만 다른 이름>`이 macOS 기본 볼륨에서 실제 홈을 가리키면서 통과할 수 있었음. `..` 구성요소가 있으면 거부). 또 HOME이 실제 `~/scripts`와 같거나 그 안이면 거부합니다. 먼저 stat 전에 경로 문자열로(대소문자 무시, 거부 쪽 비교라 fail-closed), 다음으로 HOME의 realpath로(링크를 거친 경우) 봅니다. 그래야 검사 3의 lstat·트리 검사가 실제 `~/scripts` 안을 보지 않습니다(옵션 B 리뷰 반영, 2026-12-08)
 3. **`--base`가 sandbox HOME의 `$HOME/scripts`와 같고 심볼릭 링크가 아님** (옵션 B, 남경 님 결정 2026-12-08. 리뷰 #1·#3을 닫음)
    - 순서: 검사 2가 통과했을 때만 봅니다 → 먼저 **문자열로만** `normpath(abspath(--base)) == normpath(abspath(HOME)) + "/scripts"`를 비교 → 같을 때만 sandbox HOME과 `$HOME/scripts`를 `lstat`해 링크·폴더 아님·없음이면 거부합니다.
@@ -127,6 +127,8 @@ v4.0 pywebview 작업(#24) 중, 개발용 worktree 복사본에서 앱을 띄워
 
 - 위치: `~/Library/Application Support/Autoplay Jazz/backups/<시각>/` (앱 이름 "Autoplay Jazz"의 Electron `userData` 폴더 아래, Q8 기본안).
 - **백업 루트는 모드를 따릅니다.** 개발 빌드도 같은 앱 이름이면 같은 `userData`를 쓰게 되므로, 패키징 전에는 `app.setPath('userData', …)`로 `desktop/.dev-home` 아래로 분리합니다. sandbox 백업이 실제 백업 폴더에 섞이면, 나중에 `live`에서 "백업의 `alarms.json`으로 다시 적용"할 때 개발 데이터가 실제 예약으로 들어가 12/4가 다른 형태로 재발합니다.
+- **패키징 전 경로 정리(M6, 2026-12-16 #57 결정 3):** 패키징 전에는 `<앱 경로>/.dev-home` 아래에 `userData`(`…/userData`), Chromium 부가 폴더 `crashDumps`(`…/crashDumps`)·`logs`(`…/logs`)를 모두 둡니다. 셋 다 app ready·단일 인스턴스 잠금 전에 `app.setPath`로 정합니다(`desktop/src/main/devPaths.ts`). 패키징된 앱은 기본 위치 그대로입니다.
+- **알려진 예외(M6):** E2E와 패키징 전 Electron 실행 때 macOS가 실제 계정 홈의 `Preferences`(`com.github.Electron.plist`·`com.apple.amsengagementd.plist`·`com.apple.MenuBarAgent.plist`)와 `Caches/com.apple.storekitagent/Cache.db-shm`·`-wal`을 갱신합니다. 앱 데이터가 아니며 `CFFIXED_USER_HOME`으로도 막히지 않습니다(cfprefsd가 따르지 않음). 목록과 감시 정책은 [안전 규칙 S4 "E2E 격리"](../desktop/safety-rules.md#e2e-격리-s4-m6).
 - 내용: jazz plist 전부(`com.<user>.jazz.*`와 `jazz.sh`를 실행하는 예전 라벨), `alarms.json`, `state/applied.json`·`pmset_applied.txt`, `alarms/*.conf`, `pmset -g sched` 출력.
 - 최근 20개를 보관합니다.
 - 복구는 화면에서 "백업의 `alarms.json`으로 다시 적용"을 안내합니다. **앱이 `launchctl`을 직접 실행하지는 않습니다.**

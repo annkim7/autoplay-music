@@ -14,6 +14,7 @@ export default defineConfig({
   forbidOnly: true,
   timeout: 90_000,
   expect: { timeout: 15_000 },
-  reporter: [['list']],
+  // CI(main push, #57 D4=B)에서만 HTML 리포트도 만듭니다. 실패할 때만 아티팩트로 올라감(desktop.yml e2e-artifacts, 7일)
+  reporter: process.env['CI'] ? [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]] : [['list']],
   use: { trace: 'off', screenshot: 'off', video: 'off' },
 })
