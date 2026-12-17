@@ -8,6 +8,7 @@ import { cspFor } from '../shared/csp'
 import type { AppMode } from '../shared/schema'
 import type { AppSettingsView } from '../shared/tray'
 import { ApiProxy, getWith, verifyPing } from './apiProxy'
+import { sidecarScriptPath } from './appPaths'
 import { AppSettingsStore } from './appSettings'
 import { AppStateStore } from './appState'
 import { BackupStore, backupRoot } from './backup'
@@ -388,7 +389,8 @@ function startApp(): { openWindow: boolean } {
   }
   const opts = {
     launch: plan.launch,
-    script: join(app.getAppPath(), 'python', 'sidecar.py'),
+    // M6b: 패키징본은 Resources/python/sidecar.py(asar 밖), 패키징 전은 지금과 같은 <앱 경로>/python/sidecar.py
+    script: sidecarScriptPath({ packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }),
     verifyReady: (conn: Parameters<typeof verifyPing>[0]) => verifyPing(conn),
     ...(plan.expectedLiveBase ? { expectedLiveBase: plan.expectedLiveBase } : {}),
   }

@@ -18,11 +18,13 @@
   },
   "include": [
     "electron.vite.config.ts",
+    "electron-builder.config.ts",
     "vitest.config.mts",
     "eslint.config.mjs",
     "src/main/**/*.ts",
     "src/preload/**/*.ts",
     "src/shared/**/*.ts",
+    "scripts/**/*.ts",
     "test/**/*.ts",
     "e2e/**/*.ts",
     "playwright.config.ts"

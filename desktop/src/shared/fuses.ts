@@ -1,9 +1,10 @@
 /**
  * Electron Fuses 설정값 (ADR-0001 6절, 안전 규칙 S23).
  *
- * Fuses는 Electron 바이너리 자체를 고쳐 쓰는 방식이라 패키징(M7, electron-builder의
- * afterPack 훅 + @electron/fuses)에서 적용합니다. M1에서는 값만 이 모듈 한곳에 정의하고
- * test/fuses.test.ts로 고정합니다. 키 이름은 @electron/fuses의 FuseV1Options 이름과 같습니다.
+ * Fuses는 Electron 바이너리 자체를 고쳐 쓰는 방식이라 패키징에서 적용합니다. M6b(#60)부터
+ * electron-builder.config.ts가 이 값을 `electronFuses`로 넘기고, app-builder-lib이 서명 직전에 뒤집습니다
+ * (afterPack 훅 없음). 값은 이 모듈 한곳에 정의하고 test/fuses.test.ts·test/builderConfig.test.ts로 고정합니다.
+ * 키 이름은 @electron/fuses의 FuseV1Options 이름과 같습니다.
  *
  * 개발 실행(electron-vite dev)은 node_modules의 원본 바이너리를 쓰므로 Fuses가 꺼져 있습니다.
  */

@@ -103,6 +103,25 @@
 - **알려진 예외:** E2E·패키징 전 실행 때 macOS가 실제 계정 홈의 몇몇 파일을 갱신합니다(앱 데이터 아님). 목록과 감시 정책은 [안전 규칙 S4](safety-rules.md). `CFFIXED_USER_HOME`은 cfprefsd가 따르지 않아 쓰지 않습니다.
 - **실제 앱의 재생 테스트 좀비:** 사이드카가 `/api/test`로 띄운 jazz.sh를 거두지 않아(레거시 `jazz_settings.py`의 Popen) 끝난 뒤 좀비로 남을 수 있습니다. 다음 Popen이나 앱 종료 때 정리됩니다. P2 범위 밖 후속 이슈 후보입니다.
 
+### M6b 결정 (2026-12-17, #60)
+
+최종 계획은 #60 댓글(Cursor 리뷰 반영 개정판)입니다. 2026-12-17 12:36 남경 님 결정:
+
+1. **electron-builder 설치 승인:** `electron-builder` **26.18.0만**, 정확한 버전으로 devDependency에 설치(D1). 다른 새 패키지는 없음. zod는 계속 쓰지 않음(M4 결정).
+2. **실제 설정 확인 위치:** 앱을 `/Applications`로 옮겨서 거기서 실행. 읽기 전용 확인은 그 전에 빌드 폴더의 앱을 터미널에서 `JAZZ_DESKTOP_MODE=live-readonly`로만 엶(패키징본은 설정 없이 열면 live, `safety.ts`).
+3. **실제 적용:** 깨우기가 켜진 알람 하나의 시작 시각을 바꿔 적용 → 원래대로 되돌려 다시 적용(**적용 2회**, 사람이 직접, 백업 뒤).
+4. **재빌드 뒤 권한 재요청(TCC ③):** 이번에 확인.
+5. **전후 스냅숏:** 남경 님이 Claude가 준 명령(`desktop/dev/m6b_snapshot.py`)을 붙여 넣어 실행. Claude와 AI 도구는 실제 홈에서 스냅숏을 포함해 아무것도 실행하지 않음. 비교는 수정 시각·크기·해시만, 파일 내용은 읽어 출력하지 않음.
+
+구현 요지:
+- **패키징:** macOS arm64, 대상 `dir`(.app만), ad-hoc 서명, 공증 없음, 로컬 전용(CI 워크플로 변경 0). 설정 `desktop/electron-builder.config.ts`. `.dmg`·아이콘·릴리스는 M7 그대로.
+- **사이드카 경로:** 패키징본은 `Contents/Resources/python/sidecar.py`(asar 밖, `extraResources`). 시스템 python3는 asar 안을 읽을 수 없고, Fuse `OnlyLoadAppFromAsar` 때문에 asar를 끌 수 없음. `src/main/appPaths.ts`의 `sidecarScriptPath`.
+- **Fuse:** 값은 `src/shared/fuses.ts` 한 곳. electron-builder `electronFuses`로 넘기며, app-builder-lib이 서명 직전에 적용(`platformPackager.js`). 별도 `afterPack` 훅이나 `@electron/fuses` 직접 설치 없음(electron-builder에 딸려 옴). `fuses.ts` 주석의 "M7, afterPack 훅" 방식 대신 이 방식을 씀.
+- **asar에 node_modules 없음:** electron-builder가 따로 넣는 production dependencies(react·react-dom·scheduler)를 `files` 맨 앞 `'!**/*'`로 뺌. main·preload 번들은 `electron`·`node:*`만 require하고 renderer는 react를 번들에 포함(2026-12-17 out/ 확인, `bundle.test.ts`로 고정). 패턴이 동작하는 이유는 설정 파일 `FILES` 주석(app-builder-lib 소스 기준).
+- **S14 일부 앞당김:** `npm run inspect:package`가 asar 안 `python/`·`dev/`·`e2e/`·`test/`·`src/`·`fakebin`·`.dev-home`·`node_modules` 0건(그 밖에 `out/`·`package.json` 밖 항목도 0건)과 `Resources/python`에 `sidecar.py` 하나만 있음을 확인(로컬). M7 패키징 검사는 이 스크립트를 그대로 씀.
+- **Gatekeeper([가정]):** 같은 Mac에서 직접 빌드한 앱에는 격리 속성이 붙지 않아 경고가 없을 수 있음. 위 Q1 "배포 범위"의 "처음 실행할 때 Gatekeeper 안내 필요"는 배포용 `.dmg` 기준 가정(M7 확인)이라 고치지 않고, M6b 결과(경고 있음/없음·격리 속성)는 체크리스트 기록으로 여기에 덧붙임.
+- **실기기 체크리스트:** [M6b 체크리스트](m6b-device-checklist.md). 결과는 #60에 #15 형식으로 기록.
+
 ## 마일스톤 (한 단계 = PR 하나)
 
 #27 반론 댓글 3절의 갱신본입니다. M2는 리뷰 지적(🟡9)에 따라 M2a·M2b로 나눴습니다.
@@ -116,7 +135,7 @@
 | **M3** 프록시·읽기 화면 | IPC 함수, `apiProxy`(토큰 주입·`confirm_copy` 제거·적용은 시간제한 없음), 응답 검증(손으로 쓴 함수, zod는 M4에서 결정), 설정·상태 읽기 화면과 배너(복사본·dirty·pmset·broken) | 계약 테스트(sandbox의 실제 `jazz_settings`에 모든 엔드포인트 호출 → zod 검사). renderer 번들에서 토큰 grep 0건 | M2b |
 | **M4** 편집·적용 | 편집 폼, 저장·적용, 409 → 네이티브 대화상자, 예약 삭제 경고, 적용 전 자동 백업, 암호 창 대기 표시, dirty·broken 배너, 닫기 전 미저장 확인 | **E2E 스모크(PR 필수):** 409 취소 → `calls.log`의 launchctl 0줄. 삭제 경고 취소 → 0줄. 백업 폴더 생성. 폼 "초안" / "적용됨" 문구 구분 (Tray "적용됨" 표시는 M5). M4의 E2E 스모크는 Playwright가 없어 Vitest 통합 테스트(`applySmoke.test.ts`, 실제 sandbox 사이드카 + 가짜 대화상자)가 같은 이름으로 대신함(PR 필수는 계속 이것). 실제 창 Playwright E2E는 M6에서 도입해 `main` push에서만 돎(2026-12-16 #57) | M3 |
 | **M5** Tray | Tray 메뉴(`spawnChild` 사용), `nextAlarm.ts`, 재생/정지, Dock 숨김, 갱신 시점, Tray "적용됨" 표시(`onTrayState`) | `nextAlarm` 표 기반 테스트 20개 이상. 메뉴 템플릿 스냅샷(dirty·broken 표시 포함). sandbox 정지 → fakebin 밖 `osascript` 0회 | M3 (M4와 병렬 가능) |
-| **M6** E2E + 실기기 | 전체 Playwright(`main` push에서만, nightly 없음. 2026-12-16 #57 D4·D9), 수동 체크리스트 이슈(#15 형식), TCC 확인 3항목 | E2E 통과. 실기기에서 `live-readonly` 확인 → **백업 후 사람이** 실제 적용 1회 → plist 4개·`pmset -g sched` 전후 비교 기록. TCC: 앱 재생 시 권한 요청 주체 / launchd 알람이 전과 같이 재생 / ad-hoc 재빌드 후 다시 묻는지 | M4, M5 |
+| **M6** E2E + 실기기 | 전체 Playwright(`main` push에서만, nightly 없음. 2026-12-16 #57 D4·D9), 수동 체크리스트 이슈(#15 형식), TCC 확인 3항목 | E2E 통과. 실기기에서 `live-readonly` 확인 → **백업 후 사람이** 실제 적용(M6b: 알람 하나의 시각을 바꿔 적용 → 되돌려 다시 적용, **2회**, 2026-12-17 결정 3) → plist 4개·`pmset -g sched` 전후 비교 기록([M6b 체크리스트](m6b-device-checklist.md)). TCC: 앱 재생 시 권한 요청 주체 / launchd 알람이 전과 같이 재생 / ad-hoc 재빌드 후 다시 묻는지 | M4, M5 |
 | **M7** 패키징 | 데모용 ad-hoc `.dmg`(arm64), `extraResources`에 `sidecar.py`(fakebin 제외), 아이콘, `release-notes/v5.0.md`, `release-notes/create-releases.sh`의 `RELEASES`(`:13-22`)에 v5.0 추가와 dmg 업로드 | 앱 안에 `fakebin`·`.dev-home` 없음(`npx asar list` + `ls Resources`). `sidecar.py`가 asar 밖에 있음 **[가정 확인]**. 같은 Mac에서 설치 → `~/scripts` 감지 | M6 |
 | **M8** 포트폴리오 | README "데스크톱 앱" 절, `docs/05-v5-electron.md`(12/4 사후 검토 포함), 스크린샷·데모 GIF, `docs/ai-collaboration.md` v5 절 | README 링크 검사 통과. GIF ≤ 5MB. `git diff v4.0..v5.0 -- '*.py' '*.sh' '*.html'`이 비어 있음을 명시 | M7 |
 | M9 (선택) | 서명·공증·자동 업데이트, pywebview 정리 | Q1·Q3 결정 후 | M7 |

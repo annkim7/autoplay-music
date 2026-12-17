@@ -521,8 +521,40 @@ DockController (dock.ts) · AppSettingsStore (appSettings.ts) · loginItem.ts
 
 기존 `desktop` job(등급 `full`)의 step으로 **`main` push에서만** 돕니다(PR에서는 돌지 않음, 2026-12-16 #57 D4=B). 실패할 때만 `test-results/`·`playwright-report/`를 7일 보관합니다. PR 필수 스모크는 Vitest `applySmoke.test.ts`입니다.
 
+## 패키징 (M6b, 로컬 전용)
+
+electron-builder 26.18.0(2026-12-17 승인)으로 **같은 Mac에서 쓰는 ad-hoc 서명 `.app`** 을 만듭니다. CI는 패키징하지 않습니다(워크플로 변경 없음). `.dmg`·아이콘·릴리스는 M7입니다.
+
+```bash
+# desktop/에서
+npm run package          # electron-vite build → electron-builder (macOS arm64, 대상 dir)
+npm run inspect:package  # 산출물 검사(읽기만). 실패하면 종료 코드 1
+```
+
+- 산출물: `dist/mac-arm64/Autoplay Jazz.app` (`dist/`는 gitignore)
+- 설정: `electron-builder.config.ts`
+  - `appId` `com.annkim7.autoplayjazz`, ad-hoc 서명(`identity: '-'`), 공증 없음
+  - asar 안에는 `out/**`·`package.json`만. electron-builder가 따로 넣는 production dependencies(react 등)는 `files` 맨 앞의 `'!**/*'`로 뺍니다(번들에 이미 포함, 이유는 설정 파일 `FILES` 주석. `bundle.test.ts`가 main·preload가 electron·node 내장 모듈만 require함을 확인)
+  - `sidecar.py`는 asar 밖 `Contents/Resources/python/sidecar.py`(`extraResources`). 앱은 `src/main/appPaths.ts`로 이 위치를 찾음
+  - Fuse 값은 `src/shared/fuses.ts`에서 가져옴(app-builder-lib이 서명 직전에 적용)
+  - Electron은 `node_modules/electron/dist`를 복사(내려받지 않음). Electron 실행 파일이 없으면 위 E2E 절 2번처럼 복원
+- 검사(`scripts/inspectPackage.ts`, 자식 프로세스 없음):
+  - asar 안 최상위 `python/`·`dev/`·`e2e/`·`test/`·`src/` 0건, `fakebin`·`.dev-home`·`node_modules` 0건, `out/`·`package.json` 밖 항목 0건, `out/main/index.js` 있음
+  - `Resources/python`에는 `sidecar.py` 하나만
+  - `Resources`에 `fakebin`·`.dev-home` 0건
+- 패키징된 앱은 아무 설정 없이 열면 **live**(실제 `~/scripts`)입니다. 실기기 확인은 [M6b 체크리스트](../docs/desktop/m6b-device-checklist.md) 순서대로 하고, 처음에는 `JAZZ_DESKTOP_MODE=live-readonly`로 터미널에서만 엽니다.
+- 전후 스냅숏: `dev/m6b_snapshot.py`(사람이 실행, 해시·시각·크기만)
+  - 테스트: `/usr/bin/python3 -m unittest -v desktop/dev/tests/test_m6b_snapshot.py`(저장소 루트, 임시 HOME·가짜 pmset)
+
+### 빌드 때 worktree 밖에 생길 수 있는 것
+
+- `npm`이 의존성 목록을 읽을 때 `~/.npm/_logs`에 로그를 남길 수 있습니다(npm 기본 동작).
+- 서명 단계가 `security find-identity`로 키체인의 서명 인증서 **목록**을 조회합니다(ad-hoc이라 인증서는 쓰지 않음, 읽기만).
+- 설정 파일(`.ts`)을 읽는 jiti가 변환 캐시를 `node_modules/.cache` 또는 임시 폴더에 둘 수 있습니다.
+- 업데이트 알림(네트워크)은 `NO_UPDATE_NOTIFIER=1`로 끕니다(`package` 스크립트).
+
 ## 다음 마일스톤
 
 - **M5:** 남경 님 화면 확인(위 수동 확인), 리뷰 반영
-- **M6:** M6a(Playwright E2E·CI·문서, 위 절)는 구현됨. M6b 실기기 확인은 패키징된 앱이 필요(electron-builder 별도 승인)
+- **M6:** M6a(Playwright E2E·CI·문서, 위 절)는 구현됨. M6b는 패키징(위 절)과 [실기기 체크리스트](../docs/desktop/m6b-device-checklist.md)
 - 전체 계획은 [결정 기록과 마일스톤](../docs/desktop/decisions.md)

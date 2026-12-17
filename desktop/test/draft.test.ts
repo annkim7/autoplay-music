@@ -5,7 +5,18 @@ import { describe, expect, it } from 'vitest'
 import { AppStateStore } from '../src/main/appState'
 import type { LiveLocation } from '../src/main/liveLocation'
 import type { ConfigView } from '../src/shared/schema'
-import { draftFromConfig, draftStatus, isDirty, newAlarm, toggleDay, toPayload } from '../src/renderer/src/draft'
+import {
+  DRAFT_STORING,
+  draftFromConfig,
+  draftStatus,
+  editorLocked,
+  isDirty,
+  isStoring,
+  newAlarm,
+  reportedDirty,
+  toggleDay,
+  toPayload,
+} from '../src/renderer/src/draft'
 import { EXAMPLE_DATA } from './helpers/sandbox'
 
 const CFG: ConfigView = {
@@ -52,6 +63,42 @@ describe('draft (편집 폼)', () => {
     expect(s.draft).toBe('초안: 저장된 설정과 같습니다')
     expect(s.applied).toContain('적용 안 됨')
     expect(s.appliedOk).toBe(false)
+  })
+
+  it('저장·적용 처리 중에는 main에 미저장을 알리지 않음, 재생 테스트·정지 중에는 실제 값 (#60)', () => {
+    expect(isStoring('save')).toBe(true)
+    expect(isStoring('apply')).toBe(true)
+    expect(isStoring('test')).toBe(false)
+    expect(isStoring('stop')).toBe(false)
+    expect(isStoring(undefined)).toBe(false)
+    // 저장·적용 처리 중: 고친 초안이어도 false → 종료 때 "적용 중" 확인이 먼저
+    expect(reportedDirty(true, 'apply')).toBe(false)
+    expect(reportedDirty(true, 'save')).toBe(false)
+    // 끝남(실패·취소로 초안이 남음): 실제 값으로 돌아감
+    expect(reportedDirty(true, undefined)).toBe(true)
+    expect(reportedDirty(false, undefined)).toBe(false)
+    // 재생 테스트·정지는 초안을 저장하지 않음 → 실제 값 그대로
+    expect(reportedDirty(true, 'test')).toBe(true)
+    expect(reportedDirty(true, 'stop')).toBe(true)
+    expect(reportedDirty(false, 'test')).toBe(false)
+  })
+
+  it('편집 입력 잠금: 읽기 전용 모드이거나 처리 중이면', () => {
+    expect(editorLocked(false, undefined)).toBe(false)
+    expect(editorLocked(true, undefined)).toBe(true)
+    for (const op of ['save', 'apply', 'test', 'stop'] as const) expect(editorLocked(false, op), op).toBe(true)
+  })
+
+  it('저장·적용 처리 중 초안 배지는 "처리 중", 적용 상태 문구는 그대로', () => {
+    expect(DRAFT_STORING).toBe('초안: 저장·적용 처리 중…')
+    const s = draftStatus(false, { dirty: true }, true)
+    expect(s.draft).toBe(DRAFT_STORING)
+    expect(s.applied).toContain('적용 안 됨')
+    // 기존 문구와 겹치지 않음(E2E가 문구로 구분)
+    expect(DRAFT_STORING).not.toBe(draftStatus(true, undefined).draft)
+    expect(DRAFT_STORING).not.toBe(draftStatus(false, undefined).draft)
+    // 세 번째 인자를 생략하면 예전과 같음
+    expect(draftStatus(true, { dirty: false }).draft).toBe('초안: 저장하지 않은 변경이 있습니다')
   })
 
   it('renderer 소스는 복사본 확인 키를 만들지 않음 (S15: main 네이티브 확인만)', () => {
