@@ -79,6 +79,32 @@ describe('S22: renderer 번들', () => {
     expect(hits.some((h) => h.endsWith('127.0.0.1'))).toBe(true)
   })
 
+  // M6b(#60): 패키징 asar에 node_modules를 넣지 않음(electron-builder.config.ts FILES). 그 전제를 번들로 고정합니다.
+  it('M6b: main·preload 번들은 electron·node 내장 모듈만 require하고, renderer는 외부 모듈을 불러오지 않음', () => {
+    const specifiers = (text: string): string[] =>
+      [...text.matchAll(/\brequire\(\s*["'`]([^"'`]+)["'`]\s*\)|\bimport\(\s*["'`]([^"'`]+)["'`]\s*\)|\bfrom\s*["'`]([^"'`]+)["'`]/g)].map(
+        (m) => m[1] ?? m[2] ?? m[3] ?? '',
+      )
+    const allowed = (s: string): boolean => s === 'electron' || s.startsWith('node:') || s.startsWith('./') || s.startsWith('../')
+    for (const sub of ['main', 'preload']) {
+      const js = filesUnder(join(outDir, sub)).filter((f) => f.endsWith('.js') || f.endsWith('.mjs') || f.endsWith('.cjs'))
+      expect(js.length, `${sub} 번들`).toBeGreaterThan(0)
+      const specs = js.flatMap((f) => specifiers(readFileSync(f, 'utf8')))
+      expect(specs.length, `${sub}: electron은 require해야 함(검사기 대조군)`).toBeGreaterThan(0)
+      expect(specs.filter((s) => !allowed(s)), `${sub}: node_modules 모듈 require`).toStrictEqual([])
+    }
+    const renderer = join(outDir, 'renderer')
+    for (const f of filesUnder(renderer).filter((x) => x.endsWith('.js'))) {
+      const text = readFileSync(f, 'utf8')
+      expect(/\brequire\(/.test(text), `${relative(renderer, f)}: require`).toBe(false)
+      expect(specifiers(text).filter((s) => !s.startsWith('./') && !s.startsWith('../')), relative(renderer, f)).toStrictEqual([])
+    }
+    const html = readFileSync(join(renderer, 'index.html'), 'utf8')
+    const refs = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)].map((m) => m[1] ?? '')
+    expect(refs.length).toBeGreaterThan(0)
+    expect(refs.filter((r) => !r.startsWith('./assets/'))).toStrictEqual([])
+  })
+
   it('빌드 산출물의 CSP는 ADR-0001 원문 그대로 (개발 서버 완화 CSP가 아님)', () => {
     const html = readFileSync(join(outDir, 'renderer', 'index.html'), 'utf8')
     const unescape = (s: string): string => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&')

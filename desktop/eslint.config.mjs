@@ -120,7 +120,7 @@ export default defineConfig(
     },
   },
   {
-    files: ['src/main/**/*.ts', 'src/preload/**/*.ts', 'test/**/*.ts', '*.{ts,mjs,mts}'],
+    files: ['src/main/**/*.ts', 'src/preload/**/*.ts', 'test/**/*.ts', 'scripts/**/*.ts', '*.{ts,mjs,mts}'],
     languageOptions: { globals: globals.node },
   },
 )
