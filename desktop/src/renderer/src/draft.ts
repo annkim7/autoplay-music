@@ -77,6 +77,32 @@ export function isDirty(d: Draft | undefined, baseline: Draft | undefined): bool
   return JSON.stringify(toPayload(d)) !== JSON.stringify(toPayload(baseline))
 }
 
+/** 화면이 처리 중인 쓰기 동작(App.tsx `working`) */
+export type WorkingOp = 'save' | 'apply' | 'test' | 'stop'
+
+/**
+ * 저장(초안)·저장하고 적용을 처리 중인지. 이때 폼 값은 이미 main에 보냈으므로 "저장하지 않은 초안"이 아닙니다.
+ * 재생 테스트·재생 정지는 초안을 저장하지 않으므로 여기에 넣지 않습니다.
+ */
+export function isStoring(op: WorkingOp | undefined): boolean {
+  return op === 'save' || op === 'apply'
+}
+
+/**
+ * main에 알릴 미저장 여부(`setDraftDirty`, 종료·창 닫기 확인용).
+ * 저장·적용 처리 중에는 false — 그래야 종료할 때 "저장하지 않은 변경" 대신 "적용 중" 확인이 뜹니다(#60 실기기 10단계).
+ * 처리가 끝나면 실제 값으로 돌아갑니다(성공: 새 기준값이라 false, 실패·취소: 초안이 남아 true).
+ * 재생 테스트·정지 중에는 실제 값 그대로입니다(초안은 여전히 저장되지 않았음).
+ */
+export function reportedDirty(dirty: boolean, op: WorkingOp | undefined): boolean {
+  return dirty && !isStoring(op)
+}
+
+/** 편집 입력 잠금: 읽기 전용 모드이거나, 어떤 쓰기 동작이든 처리 중이면(처리 중에 고친 값이 사라지지 않게) */
+export function editorLocked(readOnlyMode: boolean, op: WorkingOp | undefined): boolean {
+  return readOnlyMode || op !== undefined
+}
+
 export function toggleDay(days: string, c: string): string {
   const set = new Set(days.split(''))
   if (set.has(c)) set.delete(c)
@@ -106,6 +132,9 @@ export function pendingText(t: Pick<TrayStateView, 'pending' | 'pendingReason'>)
   return `메뉴 막대 동작 대기 중(${WAIT_PHRASE[t.pendingReason ?? 'unknown']}): ${what}`
 }
 
+/** 저장·적용 처리 중 초안 배지 문구 */
+export const DRAFT_STORING = '초안: 저장·적용 처리 중…'
+
 export interface DraftStatus {
   /** 폼 제목 옆: 초안 상태 */
   readonly draft: string
@@ -118,9 +147,10 @@ export interface DraftStatus {
  * "초안"과 "적용됨" 문구 구분 (decisions.md M4 완료 조건).
  * - 초안: 폼에 저장하지 않은 변경이 있는지
  * - 적용: 저장된 설정(alarms.json)이 실제 예약과 같은지(서버의 dirty)
+ * - `storing`(저장·적용 처리 중)이면 초안 문구는 "처리 중"입니다(`isStoring`). 기본값 false라 기존 호출은 그대로입니다.
  */
-export function draftStatus(dirtyDraft: boolean, cfg: Pick<ConfigView, 'dirty'> | undefined): DraftStatus {
-  const draft = dirtyDraft ? '초안: 저장하지 않은 변경이 있습니다' : '초안: 저장된 설정과 같습니다'
+export function draftStatus(dirtyDraft: boolean, cfg: Pick<ConfigView, 'dirty'> | undefined, storing = false): DraftStatus {
+  const draft = storing ? DRAFT_STORING : dirtyDraft ? '초안: 저장하지 않은 변경이 있습니다' : '초안: 저장된 설정과 같습니다'
   if (!cfg) return { draft, applied: '적용 상태: 알 수 없음', appliedOk: false }
   return cfg.dirty
     ? { draft, applied: '적용 안 됨: 저장된 설정이 아직 실제 예약에 적용되지 않았습니다', appliedOk: false }

@@ -16,16 +16,19 @@ import {
   DAYS,
   draftFromConfig,
   draftStatus,
+  editorLocked,
   emptyDraftReason,
   isDirty,
+  isStoring,
   MAX_ALARMS,
   newAlarm,
   pendingText,
+  reportedDirty,
   toAlarmInput,
   toggleDay,
   toPayload,
 } from './draft'
-import type { Draft, DraftAlarm } from './draft'
+import type { Draft, DraftAlarm, WorkingOp } from './draft'
 
 const DAY_LABEL: Record<string, string> = { M: '월', T: '화', W: '수', R: '목', F: '금', S: '토', U: '일' }
 
@@ -67,13 +70,16 @@ export function App() {
   const [form, setForm] = useState<{ draft?: Draft; baseline?: Draft }>({})
   const { draft, baseline } = form
   const setDraft = (fn: (d: Draft) => Draft) => setForm((f) => (f.draft ? { ...f, draft: fn(f.draft) } : f))
-  const [working, setWorking] = useState<string | undefined>()
+  const [working, setWorking] = useState<WorkingOp | undefined>()
   const [outcome, setOutcome] = useState<Outcome | undefined>()
   const [now, setNow] = useState(() => Date.now())
 
   // live-readonly(섞인 상태 포함)에서는 저장할 수 없으므로 폼 자체를 읽기 전용으로 두고 미저장도 보고하지 않습니다.
   const readOnlyMode = app?.mode === 'live-readonly'
   const dirty = !readOnlyMode && isDirty(draft, baseline)
+  // 저장·적용 처리 중에는 폼 값을 이미 보냈으므로 미저장으로 보지 않습니다(종료 시 "적용 중" 확인이 먼저 뜨게, #60).
+  const storing = isStoring(working)
+  const shownDirty = reportedDirty(dirty, working)
 
   const refresh = useCallback(() => {
     setConfig({ state: 'loading' })
@@ -138,10 +144,10 @@ export function App() {
     setForm((f) => ({ baseline: fresh, draft: f.draft && f.baseline && isDirty(f.draft, f.baseline) ? f.draft : fresh }))
   }, [cfg])
 
-  // 미저장 상태를 main에 알림(창 닫기·종료 전 네이티브 확인)
+  // 미저장 상태를 main에 알림(창 닫기·종료 전 네이티브 확인). 저장·적용 처리 중에는 false, 끝나면 실제 값(reportedDirty)
   useEffect(() => {
-    void window.jazz.setDraftDirty(dirty)
-  }, [dirty])
+    void window.jazz.setDraftDirty(shownDirty)
+  }, [shownDirty])
 
   // 진행 중 POST 경과 시간 표시용 시계
   const pending = app?.pendingPost
@@ -153,9 +159,9 @@ export function App() {
 
   const list = useMemo(() => banners(app, cfg, now), [app, cfg, now])
   const writes = app?.writes ?? { save: false, apply: false, reason: '앱 상태를 불러오는 중입니다.' }
-  const st = draftStatus(dirty, cfg)
+  const st = draftStatus(shownDirty, cfg, storing)
 
-  async function run(op: 'save' | 'apply' | 'test' | 'stop', fn: () => Promise<ApiResult<PostView>>, reload: boolean) {
+  async function run(op: WorkingOp, fn: () => Promise<ApiResult<PostView>>, reload: boolean) {
     setWorking(op)
     setOutcome(undefined)
     try {
@@ -221,7 +227,7 @@ export function App() {
             draft && (
               <>
                 <div className="draft-status">
-                  <span className={dirty ? 'tag warn' : 'tag'}>{st.draft}</span>
+                  <span className={shownDirty ? 'tag warn' : 'tag'}>{st.draft}</span>
                   <span className={st.appliedOk ? 'tag ok' : 'tag warn'}>{st.applied}</span>
                   <span className="tag" title="메뉴 막대 Tray와 같은 기준(실제로 등록된 예약)입니다">
                     {appliedNextText(tray)}
@@ -231,7 +237,8 @@ export function App() {
                   <p className="error-text">읽을 수 없는 알람 {draft.skipped}개는 폼에 넣지 못했습니다. 저장하면 이 항목은 사라집니다.</p>
                 )}
                 {!writes.save || !writes.apply ? <p className="sub reason">{writes.reason}</p> : null}
-                <fieldset className="editor-fields" disabled={readOnlyMode}>
+                {/* 읽기 전용 모드이거나 처리 중(저장·적용·재생 테스트·정지)이면 편집 입력을 잠급니다(editorLocked) */}
+                <fieldset className="editor-fields" disabled={editorLocked(readOnlyMode, working)}>
                 <label className="lead">
                   미리 깨우기(분){' '}
                   <input
