@@ -81,7 +81,7 @@ const RENDERER_NET_PROPS = ['window', 'globalThis', 'self', 'navigator'].flatMap
 )
 
 export default defineConfig(
-  { ignores: ['out/**', 'dist/**', 'node_modules/**', '.dev-home/**'] },
+  { ignores: ['out/**', 'dist/**', 'node_modules/**', '.dev-home/**', '.builder-cache/**'] },
   js.configs.recommended,
   tseslint.configs.recommended,
   {

@@ -1,7 +1,7 @@
 {
   "name": "autoplay-jazz-desktop",
   "productName": "Autoplay Jazz",
-  "version": "0.1.0",
+  "version": "5.0.0",
   "private": true,
   "description": "Autoplay Jazz 데스크톱 앱 (Electron + React). 기존 jazz_settings.py를 사이드카로 감쌉니다.",
   "main": "./out/main/index.js",
@@ -17,6 +17,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "package": "electron-vite build && NO_UPDATE_NOTIFIER=1 electron-builder --config electron-builder.config.ts --mac dir --arm64 --publish never",
+    "package:dmg": "electron-vite build && ELECTRON_BUILDER_CACHE=\"$(pwd)/.builder-cache\" NO_UPDATE_NOTIFIER=1 electron-builder --config electron-builder.config.ts --mac dmg --arm64 --publish never",
     "inspect:package": "node scripts/inspectPackage.ts"
   },
   "devDependencies": {
