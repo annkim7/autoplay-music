@@ -18,7 +18,7 @@
 | **Q2** | Python을 앱에 번들할까 | **결정** | Python을 **번들하지 않습니다**. 앱은 시스템 Python **`/usr/bin/python3` 3.9.6 [확인]**을 사용합니다. 없으면 `xcode-select --install`을 안내합니다 | 2026-12-08 | — |
 | Q3 | pywebview 앱(`jazz_app.py`) 정리 시점 | 기본안(미결정) | v5.0에서는 README에 "구 방식"으로 표시만, 삭제 여부는 v5.1에서 판단 | — | M8 |
 | **Q4** | 로그인 시 자동 실행, Tray 전용 모드 | **결정** | 앱 설정 3개(로그인 시 자동 실행, 창 없이 시작, 메뉴 막대에 다음 알람 시각 표시)로 제공하고 **모두 기본 꺼짐**. 로그인 항목은 패키징된 앱의 `live`에서만 실제로 바꾸고 그 밖에서는 메모리에만 기록(#45 Q-M5-2, [ADR-0003](../adr/0003-tray-play-stop.md) 5절) | 2026-12-09 | M6(실제 로그인 항목 확인) |
-| Q5 | universal(x64 포함) 빌드 | 기본안(미결정) | arm64만 (사용 기기 arm64 **[확인]**) | — | M7 |
+| **Q5** | universal(x64 포함) 빌드 | **결정** | **Apple Silicon(arm64) 전용.** universal·인텔 빌드는 만들지 않습니다(사용 기기 arm64 **[확인]**, #62 D3) | 2026-12-18 | — |
 | Q6 | 포트폴리오용으로 레포 공개 | 기본안(미결정) | 공개 전 개인 경로·로그 잔여 점검을 한 뒤 결정 | — | M8 |
 | **Q7** | 앱 이름과 번들 ID | **결정** | 앱 이름 **"Autoplay Jazz"**, 번들 ID **`com.annkim7.autoplayjazz`** | 2026-12-07 | — |
 | **Q8** | 적용 전 백업 위치 | **결정** | 기본안대로 `~/Library/Application Support/Autoplay Jazz/backups/<시각>/`, **최근 20개 보관** (홈 폴더의 `~/scripts.backup-…`은 택하지 않음). 패키징 전에는 `desktop/.dev-home/userData/backups/` | 2026-12-08 | — |
@@ -122,6 +122,58 @@
 - **Gatekeeper([가정]):** 같은 Mac에서 직접 빌드한 앱에는 격리 속성이 붙지 않아 경고가 없을 수 있음. 위 Q1 "배포 범위"의 "처음 실행할 때 Gatekeeper 안내 필요"는 배포용 `.dmg` 기준 가정(M7 확인)이라 고치지 않고, M6b 결과(경고 있음/없음·격리 속성)는 체크리스트 기록으로 여기에 덧붙임.
 - **실기기 체크리스트:** [M6b 체크리스트](m6b-device-checklist.md). 결과는 #60에 #15 형식으로 기록.
 
+### M7 결정 (2026-12-18, #62)
+
+최종 계획은 #62 댓글(Cursor 리뷰 반영 개정판)입니다. 남경 님 결정 D1~D9:
+
+| # | 결정 |
+|---|---|
+| D1 | **앱 아이콘은 남경 님이 준 1024×1024 PNG.** 원본 `desktop/build/icon/icon-1024.png`와 `sips`+`iconutil`로 만든 `desktop/build/icon/icon.icns`를 **둘 다 커밋**합니다. 설정 `mac.icon: 'build/icon/icon.icns'`. 코드로 그리는 안(A, `makeAppIcon.ts`)은 만들지 않음. 트레이 아이콘은 그대로 코드로 만듭니다(Q-M5-3) |
+| D2 | 앱 버전 **5.0.0**(`desktop/package.json`, `package-lock.json` 최상위·`packages[""]`). 앱 정보와 dmg 이름에 나옴 |
+| D3 | Apple Silicon(arm64) 전용(위 Q5) |
+| D4 | Gatekeeper 첫 실행 경고는 **릴리스 뒤 GitHub에서 dmg를 받아 열어 보고** 아래 "Gatekeeper 결과"에 기록(사람이 직접) |
+| D5 | `release-notes/create-releases.sh`: v5.0 대상 커밋은 **실행할 때 첫 인자(40자 해시)**, `desktop/dist/Autoplay-Jazz-*-arm64.dmg`가 정확히 1개가 아니면 멈춤, v5.0 릴리스가 이미 있는데 dmg가 없으면 dmg만 올림(덮어쓰지 않음, `--clobber` 없음), "최신" 표시는 v5.0. 실행은 머지 뒤 남경 님이 별도 승인하고 직접 |
+| D6 | [안전 규칙](safety-rules.md) S14의 확인 방법에 dmg 검사를 더함(규칙 문장 그대로, 승인 체크박스) |
+| D7 | [M6b 체크리스트](m6b-device-checklist.md) 보완: 10단계 "시작 시각을 바꿔야 암호 창이 뜸", 끝에 "부록: M7 dmg 설치 확인" |
+| D8 | dmg 빌드가 내려받는 도구를 **기록하고 허용**(아래 "dmg 빌드 때 내려받는 것"). 캐시는 저장소 안 `desktop/.builder-cache/`(gitignore) |
+| D9 | 아래 마일스톤 표 M8 완료 조건 문구를 고침(`*.py`·`*.sh`·`*.html`은 M1~M6에서 이미 바뀌었음) |
+
+구현 요지:
+- **dmg 설정:** `electron-builder.config.ts`의 `dmg`(상수 `DMG`): `artifactName: 'Autoplay-Jazz-${version}-${arch}.${ext}'`(dmg 블록 안이라 dir 출력은 그대로, 공백 없음), 창 540×380에 앱과 `/Applications` 링크, `writeUpdateInfo: false`(자동 업데이트 없음). `writeUpdateInfo`는 타입(app-builder-lib `DmgOptions`)에 있지만 `@private`로 표시돼 있어, 버전을 올릴 때 다시 확인합니다. `mac.target`은 `dir` 그대로이고 dmg는 `npm run package:dmg`(`--mac dmg --arm64`)가 고릅니다.
+- **캐시 위치:** `package:dmg`가 `ELECTRON_BUILDER_CACHE="$(pwd)/.builder-cache"`를 줍니다. app-builder-lib `getCacheDirectory`는 **루트가 있는(절대) 경로만** 받고, 상대경로면 `~/Library/Caches/electron-builder`로 갑니다(electronGet.js). 그래서 `$(pwd)`(npm이 스크립트를 `desktop/`에서 실행)로 절대경로를 만듭니다.
+- **아이콘 확인:** electron-builder는 `mac.icon`을 `Contents/Resources/icon.icns`로 복사하고 기본 `electron.icns`를 지웁니다(macPackager.js `setIcnsFile`). `inspect:package`가 둘 다 확인합니다.
+- **패키징 검사 보강:** asar 최상위 `tests/`, 어느 깊이든 `tests`·`__pycache__` 금지, 앱 아이콘, `--dmg-root <마운트 경로>`(최상위에 앱·`Applications` 링크와 허용 숨김 항목만, 앱에는 같은 검사). 마운트·해제는 사람이 `hdiutil`로 합니다(TS는 자식 프로세스 금지, S7 lint).
+- **dmg 최상위 허용 숨김 항목(2026-12-18 확정):** 실제 `Autoplay-Jazz-5.0.0-arm64.dmg`를 `hdiutil attach -readonly -nobrowse`로 마운트한 최상위는 `Autoplay Jazz.app`, `Applications -> /Applications`, `.DS_Store`, `.VolumeIcon.icns`, `.background.tiff`였습니다(배경은 폴더 `.background`가 아니라 **파일 `.background.tiff`**). `DMG_ALLOWED_HIDDEN`은 이 3개에, 실측에는 없었지만 dmg 도구·macOS가 만들 수 있는 `.background`(폴더형 배경)·`.fseventsd`를 더한 5개입니다. 처음 목록(`.background` 폴더 기준)으로는 `--dmg-root`가 `.background.tiff` 1건만 실패했고 앱 검사는 통과했습니다. 목록을 고친 뒤의 재검증 결과는 #62에 기록합니다. 같은 날 dir 앱도 `inspect:package` 통과(asar 항목 11개), Info.plist `CFBundleIconFile=icon.icns`·`CFBundleShortVersionString=5.0.0`·`CFBundleVersion=5.0.0`.
+
+#### dmg 빌드 때 내려받는 것 (D8)
+
+`dmg-builder` 26.18.0(`node_modules/dmg-builder/out/dmgUtil.js:47-55`)은 dmg를 만들 때 dmgbuild 도구 묶음을 내려받습니다. electron-builder 26.18.0이 이미 끌어오는 패키지이고, 새 npm 패키지는 없습니다.
+
+| 항목 | 값 |
+|---|---|
+| 출처 | `https://github.com/electron-userland/electron-builder-binaries/releases` |
+| 릴리스 | `dmg-builder@1.2.5` |
+| 파일 | `dmgbuild-bundle-arm64-75c8a6c.tar.gz` |
+| SHA-256 | `793404d0c96687e27d5ee40a668d498c92e36a64d6c2906df511031adb33cbeb` (dmgUtil.js에 고정, 받은 뒤 검사됨) |
+| 저장 위치 | `desktop/.builder-cache/dmg-builder@1.2.5/` (gitignore) |
+
+다른 경로(`CUSTOM_DMGBUILD_PATH`)는 쓰지 않습니다. 버전을 올리면 이 표를 다시 확인합니다.
+
+**실측(2026-12-18, 확정):** 실제 `npm run package:dmg`에서 내려받은 것은 위 `dmgbuild-bundle-arm64-75c8a6c.tar.gz`(22,995,919 bytes) **1건뿐**이었고, `desktop/.builder-cache/`에 저장됐습니다. 그 밖의 다운로드는 없었습니다.
+
+#### Gatekeeper 결과 (D4, 릴리스 뒤 남경 님 기록)
+
+GitHub 릴리스에서 받은 dmg 기준입니다.
+
+| 항목 | 결과 |
+|---|---|
+| 받은 dmg의 격리 속성(`xattr -l`의 `com.apple.quarantine`) | (기록) |
+| 응용 프로그램으로 옮긴 앱의 격리 속성 | (기록) |
+| 처음 열 때 경고 문구 | (기록) |
+| 열기까지 한 일(시스템 설정 › 개인정보 보호 및 보안 › 그래도 열기 등) | (기록) |
+| Control+클릭 → 열기 우회가 되는지(Q1의 [가정]) | (기록) |
+| 날짜·macOS 버전 | (기록) |
+
 ## 마일스톤 (한 단계 = PR 하나)
 
 #27 반론 댓글 3절의 갱신본입니다. M2는 리뷰 지적(🟡9)에 따라 M2a·M2b로 나눴습니다.
@@ -136,8 +188,8 @@
 | **M4** 편집·적용 | 편집 폼, 저장·적용, 409 → 네이티브 대화상자, 예약 삭제 경고, 적용 전 자동 백업, 암호 창 대기 표시, dirty·broken 배너, 닫기 전 미저장 확인 | **E2E 스모크(PR 필수):** 409 취소 → `calls.log`의 launchctl 0줄. 삭제 경고 취소 → 0줄. 백업 폴더 생성. 폼 "초안" / "적용됨" 문구 구분 (Tray "적용됨" 표시는 M5). M4의 E2E 스모크는 Playwright가 없어 Vitest 통합 테스트(`applySmoke.test.ts`, 실제 sandbox 사이드카 + 가짜 대화상자)가 같은 이름으로 대신함(PR 필수는 계속 이것). 실제 창 Playwright E2E는 M6에서 도입해 `main` push에서만 돎(2026-12-16 #57) | M3 |
 | **M5** Tray | Tray 메뉴(`spawnChild` 사용), `nextAlarm.ts`, 재생/정지, Dock 숨김, 갱신 시점, Tray "적용됨" 표시(`onTrayState`) | `nextAlarm` 표 기반 테스트 20개 이상. 메뉴 템플릿 스냅샷(dirty·broken 표시 포함). sandbox 정지 → fakebin 밖 `osascript` 0회 | M3 (M4와 병렬 가능) |
 | **M6** E2E + 실기기 | 전체 Playwright(`main` push에서만, nightly 없음. 2026-12-16 #57 D4·D9), 수동 체크리스트 이슈(#15 형식), TCC 확인 3항목 | E2E 통과. 실기기에서 `live-readonly` 확인 → **백업 후 사람이** 실제 적용(M6b: 알람 하나의 시각을 바꿔 적용 → 되돌려 다시 적용, **2회**, 2026-12-17 결정 3) → plist 4개·`pmset -g sched` 전후 비교 기록([M6b 체크리스트](m6b-device-checklist.md)). TCC: 앱 재생 시 권한 요청 주체 / launchd 알람이 전과 같이 재생 / ad-hoc 재빌드 후 다시 묻는지 | M4, M5 |
-| **M7** 패키징 | 데모용 ad-hoc `.dmg`(arm64), `extraResources`에 `sidecar.py`(fakebin 제외), 아이콘, `release-notes/v5.0.md`, `release-notes/create-releases.sh`의 `RELEASES`(`:13-22`)에 v5.0 추가와 dmg 업로드 | 앱 안에 `fakebin`·`.dev-home` 없음(`npx asar list` + `ls Resources`). `sidecar.py`가 asar 밖에 있음 **[가정 확인]**. 같은 Mac에서 설치 → `~/scripts` 감지 | M6 |
-| **M8** 포트폴리오 | README "데스크톱 앱" 절, `docs/05-v5-electron.md`(12/4 사후 검토 포함), 스크린샷·데모 GIF, `docs/ai-collaboration.md` v5 절 | README 링크 검사 통과. GIF ≤ 5MB. `git diff v4.0..v5.0 -- '*.py' '*.sh' '*.html'`이 비어 있음을 명시 | M7 |
+| **M7** 패키징 | 데모용 ad-hoc `.dmg`(arm64), `extraResources`에 `sidecar.py`(fakebin 제외), 아이콘, `release-notes/v5.0.md`, `release-notes/create-releases.sh`의 `RELEASES`(`:13-22`)에 v5.0 추가와 dmg 업로드 | 앱 안에 `fakebin`·`.dev-home` 없음(`npx asar list` + `ls Resources`). `sidecar.py`가 asar 밖에 있음 **[가정 확인]**. 같은 Mac에서 설치 → `~/scripts` 감지. *(2026-12-18 #62: 확인은 `npm run inspect:package`를 dir 앱과 마운트한 dmg(`--dmg-root`)에 돌려 "결과: 통과", 설치·감지는 [M6b 체크리스트 부록](m6b-device-checklist.md#부록-m7-dmg-설치-확인). 위 "M7 결정")* | M6 |
+| **M8** 포트폴리오 | README "데스크톱 앱" 절, `docs/05-v5-electron.md`(12/4 사후 검토 포함), 스크린샷·데모 GIF, `docs/ai-collaboration.md` v5 절 | README 링크 검사 통과. GIF ≤ 5MB. `v4.0..v5.0`에서 기존 알람 파일(`jazz_settings.py`·`jazz_settings.html`·`jazz_app.py`)은 변경 없음, `jazz.sh` 변경은 #47 승인분뿐, `desktop/`·`.github/`·`release-notes/`는 제외임을 명시 *(2026-12-18 #62 D9. 이전 문구: "`git diff v4.0..v5.0 -- '*.py' '*.sh' '*.html'`이 비어 있음을 명시" — M1~M6에서 데스크톱 앱·CI 스크립트·#47 `jazz.sh`가 이미 바뀌어 성립하지 않음)* | M7 |
 | M9 (선택) | 서명·공증·자동 업데이트, pywebview 정리 | Q1·Q3 결정 후 | M7 |
 
 ### CI 도입 순서

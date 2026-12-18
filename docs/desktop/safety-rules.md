@@ -29,7 +29,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 | **S11** | 모드 인자(`--sandbox`·`--live`)가 없으면 종료 21, 구버전 설치본이면 종료 10. 10·20·21은 재시작하지 않음 | unittest + Vitest | `test_sidecar.py › test_missing_mode_exits_21`, `› test_old_install_exits_10`, `sidecarManager.test.ts › no restart on exit 10/20/21` | M2a · M2b |
 | **S12** | 적용(POST)이 진행 중이면 사이드카 재시작·SIGTERM 금지. 앱 종료 시 **앱이 띄운 자식 pid만** 정리(stdin 닫기 → SIGTERM → 3초 → SIGKILL). 8765의 외부 서버는 건드리지 않음. **적용 세션 전체**(사라지는 예약 확인·백업·409 확인 대기 포함, POST가 나가 있지 않은 구간)도 적용 중으로 보아, 종료 시 확인을 받고(강제 종료는 사람이 고른 뒤에만) 헬스체크 실패로 재시작하지 않음(M4) | Vitest 통합: 가짜 `osascript`가 `sleep 30`인 동안 재시작 없음. 종료 후 `process.kill(pid, 0)`로 고아 0 (테스트도 `child_process`를 쓸 수 없음, S7) | `sidecarManager.test.ts › no restart while POST in flight`, `› no orphans after quit` | M2b |
 | **S13** | sandbox 대상 폴더(`desktop/.dev-home/scripts`)는 **복사본**. 심볼릭 링크 금지(`BASE`가 `resolve()`로 worktree가 됨). `.dev-home`은 gitignore | 준비 스크립트 테스트(실제 홈 거부 시 생성 없음, `dev_home` 아래에는 `scripts`만 만듦 포함) | `test_sidecar.py › TestDevHome` | M2a |
-| **S14** | 배포 앱에 `dev/fakebin`·`.dev-home`이 들어가지 않는다 | `npx asar list` + `ls Contents/Resources`에서 0건. M6b부터 로컬 `npm run inspect:package`(`scripts/inspectPackage.ts`, @electron/asar API, 자식 프로세스 없음)가 같은 검사와 asar 안 `python/`·`dev/`·`e2e/`·`test/`·`src/` 0건, `Resources/python`에 `sidecar.py` 하나만을 확인. 판정 로직은 `inspectPackage.test.ts`(임시 폴더 픽스처). CI는 패키징하지 않음 | M7 패키징 검사, `inspectPackage.test.ts` | M6b(로컬 검사) · M7 |
+| **S14** | 배포 앱에 `dev/fakebin`·`.dev-home`이 들어가지 않는다 | `npx asar list` + `ls Contents/Resources`에서 0건. M6b부터 로컬 `npm run inspect:package`(`scripts/inspectPackage.ts`, @electron/asar API, 자식 프로세스 없음)가 같은 검사와 asar 안 `python/`·`dev/`·`e2e/`·`test/`·`src/` 0건, `Resources/python`에 `sidecar.py` 하나만을 확인. **M7부터** 같은 스크립트가 asar 최상위 `tests/`와 어느 깊이든 `tests`·`__pycache__`도 0건임을 보고, 배포용 `.dmg`는 사람이 `hdiutil attach -readonly -nobrowse -mountpoint <경로> <dmg>`로 마운트한 뒤 `npm run inspect:package -- --dmg-root <경로>`로 검사(최상위에 `Autoplay Jazz.app`과 `Applications` 링크(대상 `/Applications`), 허용 숨김 항목 밖 항목 0건, 그 안의 앱에 위 검사 전체) → `hdiutil detach`. dir 앱과 dmg 안 앱 모두 "결과: 통과"여야 함. 판정 로직은 `inspectPackage.test.ts`(임시 폴더 픽스처, 가짜 마운트 구조 포함). CI는 패키징하지 않음 | M7 패키징 검사, `inspectPackage.test.ts` | M6b(로컬 검사) · M7 |
 
 ## C. 적용 흐름 (12/4 재발 방지)
 
@@ -63,6 +63,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 - 같은 날 추가 결정: AI가 실제 launchd를 `launchctl list`와 `launchctl print`로 **읽기 전용** 확인할 수 있음. 쓰기와 `bootout`·`load`(및 `unload`·`bootstrap`)는 계속 금지. 사람이 `sidecar.py --live`를 직접 실행하는 것은 범위 밖([ADR-0001](../adr/0001-electron-python-communication.md#7-신뢰-경계), [결정 기록](decisions.md)).
 - [x] S2·S3·S4 개정(#52: 문서만 바뀐 변경에서 macOS CI 건너뛰기, 트리거를 main push + pull_request로)을 승인합니다. — 남경 님 (날짜: 2026-12-15). 승인 전에는 이전 S3 문구를 기준으로 봅니다.
 - [x] S4·S10·S15·S17·S23·S24 개정(#57 M6: E2E 격리·알려진 예외, 가짜 `caffeinate`, Playwright E2E는 `main` push에서만)을 승인합니다. — 남경 님 (날짜: 2026-12-16). 승인 전에는 이전 문구를 기준으로 봅니다.
+- [ ] S14 개정(#62 M7: 검증 방법에 `tests`·`__pycache__` 금지와 dmg 마운트 검사 `--dmg-root` 추가, 규칙 문장 그대로)을 승인합니다. — 남경 님 (날짜: ____). 승인 전에는 이전 문구를 기준으로 봅니다.
 - 승인 뒤 규칙을 바꾸면 아래 표에 바꾼 날짜와 PR 번호를 적습니다.
 
 | 날짜 | 바뀐 규칙 | 내용 | PR |
@@ -84,6 +85,7 @@ Electron 데스크톱 앱(이슈 [#27](https://github.com/annkim7/autoplay-music
 | 2026-12-15 | S19 | 근거에서 볼트 로그 기록 설명을 "#47에서 뺐음"으로 정리하고 `jazz.sh` 줄 번호를 현재 파일에 맞춤(규칙·테스트 그대로) | 이슈 #55 |
 | 2026-12-16 | S4, S10, S15, S17, S23, S24 | M6 Playwright E2E. S4: E2E 격리 절 추가(env를 처음부터 만듦·`JAZZ_TEST_RUN`·임시 앱 루트·테스트 중 live 가드·패키징 전 crashDumps·logs), 알려진 예외 4곳과 배경 변화 정책, `CFFIXED_USER_HOME` 미사용, `caffeinate`도 가짜로만. S10: fakebin 검사 명령 3개 → 4개(`caffeinate`, D8). S15·S17·S23·S24: 같은 이름의 실제 창 Playwright E2E가 생김, `main` push에서만 CI(D4=B), PR 필수는 Vitest 그대로(테스트 이름 그대로). 이전 S15·S17 문구: "Playwright E2E는 M6에서 CI 필수" | 이슈 #57 |
 | 2026-12-17 | S1-예외, S14 | M6b(남경 님 결정 3·5). S1-예외 ②: 실기기 적용 "1회" → 시각 변경 적용 + 되돌림 적용 **2회**, 스냅숏은 남경 님이 `desktop/dev/m6b_snapshot.py`로 실행. S14: 로컬 `npm run inspect:package` 검사를 M6b로 앞당김(시점 `M7` → `M6b(로컬 검사) · M7`, 테스트 `inspectPackage.test.ts`). 규칙 문장은 그대로. 이전 S1-예외 ②: "M6 실기기 적용 1회는 백업 후 남경 님이 직접 수행하고 plist·`pmset -g sched`를 전후 비교 기록" | 이슈 #60 |
+| 2026-12-18 | S14 | M7(#62 D6). 검증 방법에 asar 최상위 `tests/`·어느 깊이든 `tests`·`__pycache__` 0건과, 배포용 `.dmg`를 읽기 전용으로 마운트해 `npm run inspect:package -- --dmg-root <경로>`로 최상위(앱·`Applications` 링크·허용 숨김 항목만)와 그 안의 앱을 검사하는 절차를 추가. 규칙 문장·테스트 이름·시점은 그대로. 이전 검증 방법은 "M6b부터 … `Resources/python`에 `sidecar.py` 하나만을 확인"까지 | 이슈 #62 |
 
 ---
 

@@ -2,8 +2,13 @@
  * electron-builder 설정 (M6b, #60). **로컬 전용**입니다. CI는 패키징하지 않습니다(새 job·step 없음).
  *
  * 실행: `npm run package` → `dist/mac-arm64/Autoplay Jazz.app`, 검사: `npm run inspect:package`.
+ *       `npm run package:dmg` → `dist/Autoplay-Jazz-<버전>-arm64.dmg` (M7, #62), 검사: 마운트 뒤 `inspect:package -- --dmg-root <경로>`.
  *
- * - macOS arm64, 대상 `dir`(.app만). `.dmg`·아이콘·릴리스는 M7.
+ * - macOS arm64 전용(Q5). 설정의 대상은 `dir` 하나이고, dmg는 `package:dmg` 스크립트의 `--mac dmg`가 고릅니다
+ *   (CLI 대상이 `mac.target`보다 먼저 적용됨). 그래서 `npm run package`의 dir 출력은 M6b와 같습니다.
+ * - 앱 아이콘(M7 D1): 남경 님이 준 1024×1024 PNG(`build/icon/icon-1024.png`)에서 `sips`+`iconutil`로 만든
+ *   `build/icon/icon.icns`. 둘 다 커밋합니다. 패키징 때 `Contents/Resources/icon.icns`로 복사되고
+ *   기본 `electron.icns`는 지워집니다(app-builder-lib macPackager.js `setIcnsFile`).
  * - 서명은 ad-hoc(`identity: '-'`). Developer ID·공증·자동 업데이트 없음(Q1, M9).
  *   ad-hoc에서 hardened runtime을 켜면 라이브러리 검증 때문에 실행이 막힐 수 있어 끕니다(app-builder-lib 경고 문구).
  * - asar 안에는 `out/**`와 `package.json`만. `sidecar.py`는 시스템 python3가 읽어야 하므로 asar 밖
@@ -50,6 +55,26 @@ export function toBuilderFuses(fuses: Readonly<Record<FuseName, boolean>>): Buil
  */
 export const FILES = ['!**/*', 'out/**', 'package.json']
 
+/**
+ * dmg 설정(M7, #62). `package:dmg`에서만 쓰입니다.
+ * - `artifactName`은 dmg 블록 안(TargetSpecificOptions)에 두어 dir 출력 이름에 영향을 주지 않습니다. 공백 없음.
+ * - `contents`: 왼쪽에 앱, 오른쪽에 `/Applications` 링크(끌어서 설치).
+ * - `writeUpdateInfo: false`: 자동 업데이트(M9)가 없으므로 blockmap 등 업데이트 정보를 쓰지 않습니다.
+ *   타입(app-builder-lib macOptions.d.ts `DmgOptions`)에는 있지만 `@private`로 표시돼 있습니다.
+ * - dmg 빌드는 dmgbuild 도구 묶음을 내려받습니다(M7 D8, docs/desktop/decisions.md "M7 결정"). 캐시는 `.builder-cache/`.
+ */
+export const DMG = {
+  artifactName: 'Autoplay-Jazz-${version}-${arch}.${ext}',
+  contents: [
+    { x: 140, y: 200 },
+    { x: 400, y: 200, type: 'link', path: '/Applications' },
+  ],
+  window: { width: 540, height: 380 },
+  writeUpdateInfo: false,
+} satisfies NonNullable<Configuration['dmg']>
+
+export const APP_ICON = 'build/icon/icon.icns'
+
 const config: Configuration = {
   appId: 'com.annkim7.autoplayjazz', // Q7
   productName: 'Autoplay Jazz', // Q7
@@ -61,8 +86,10 @@ const config: Configuration = {
   npmRebuild: false,
   electronFuses: toBuilderFuses(FUSES),
   publish: null,
+  dmg: DMG,
   mac: {
     target: [{ target: 'dir', arch: ['arm64'] }],
+    icon: APP_ICON,
     identity: '-',
     hardenedRuntime: false,
     gatekeeperAssess: false,

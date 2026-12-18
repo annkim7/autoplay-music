@@ -125,6 +125,7 @@ desktop/node_modules/.bin/electron-fuses read --app "/Applications/Autoplay Jazz
 
 **"Mac 깨우기"가 켜진 알람** 하나의 **시작 시각**만 원래 값에서 **10분 뒤**로 바꿉니다(앱은 깨우기를 켜진 알람 하나에만 허용하므로 그 알람은 하나뿐입니다. 깨우기가 켜진 알람이 없으면 멈추고 알려 주세요). 끝 시각·요일·다른 알람은 건드리지 않습니다.
 깨우기 시각(pmset)은 이 알람의 시작 시각에서 정해지므로 같이 바뀌고, 그래서 관리자 암호 창이 뜹니다.
+⚠️ **끝 시각만 바꾸면 깨우기 시각이 그대로라 암호 창이 뜨지 않습니다.** 아래 암호 창 확인을 하려면 반드시 **시작 시각**을 바꾸세요(M7 #62 D7).
 바꾼 알람의 이름과 원래 시작 시각을 적어 두세요: 이름 `______`, 원래 시각 `____:____`
 알람이 실제로 울릴 시각과 겹치지 않게, 다음 알람까지 여유가 있을 때 하세요(12단계에서 바로 되돌립니다).
 
@@ -226,3 +227,64 @@ desktop/node_modules/.bin/electron-fuses read --app "/Applications/Autoplay Jazz
 - 각 체크 칸 결과, Gatekeeper·격리 속성·TCC 3항목 기록
 - 스냅숏 비교는 "② 차이 없음 / ③ 재생 흔적만 / ④ 기대대로 / ⑤ plist·pmset ③과 같음 / ⑥ 재생 흔적만"처럼 **결론만**
 - 앱이 새로 만든 폴더(`~/Library/Application Support/Autoplay Jazz`, `~/Library/Preferences/com.annkim7.autoplayjazz.plist` 등)는 위반이 아니고 기록만 합니다
+
+## 부록: M7 dmg 설치 확인
+
+이슈 [#62](https://github.com/annkim7/autoplay-music/issues/62) · [M7 결정](decisions.md#m7-결정-2026-12-18-62). 위 체크리스트와 같은 원칙입니다: 남경 님이 **직접** 하고, 패키징된 앱은 아무 설정 없이 열면 **live**로 켜지므로 C단계 전에는 더블클릭하지 않습니다. 이미 응용 프로그램 폴더에 M6b 앱이 있으면 Cmd+Q로 끈 뒤 진행합니다.
+
+### A. dmg 만들기와 검사 (저장소 루트, 로컬)
+
+```bash
+npm --prefix desktop run package:dmg
+hdiutil attach -readonly -nobrowse -mountpoint desktop/dist/dmg-mnt desktop/dist/Autoplay-Jazz-5.0.0-arm64.dmg
+npm --prefix desktop run inspect:package -- --dmg-root dist/dmg-mnt
+plutil -p "desktop/dist/dmg-mnt/Autoplay Jazz.app/Contents/Info.plist"
+hdiutil detach desktop/dist/dmg-mnt
+```
+
+- [ ] `desktop/dist/`에 `Autoplay-Jazz-5.0.0-arm64.dmg`가 **하나** 생김
+- [ ] `inspect:package -- --dmg-root`의 마지막 줄이 `결과: 통과` (`--dmg-root` 경로는 `desktop/` 기준이라 `dist/dmg-mnt`)
+- [ ] `plutil` 출력에 `"CFBundleIconFile" => "icon.icns"`, `"CFBundleShortVersionString" => "5.0.0"`, `"CFBundleIdentifier" => "com.annkim7.autoplayjazz"`
+- [ ] `hdiutil detach`가 `"…" ejected`로 끝남
+
+### B. dmg 창 모양
+
+- [ ] Finder에서 `desktop/dist/Autoplay-Jazz-5.0.0-arm64.dmg`를 더블클릭 → 창에 **Autoplay Jazz**(왼쪽)와 **Applications**(오른쪽) 두 개만 보임
+- [ ] 앱 아이콘이 남경 님이 준 그림으로 보임(Electron 기본 아이콘이 아님)
+
+### C. 설치와 Dock 아이콘
+
+1. 창의 Autoplay Jazz를 Applications로 끌어 넣습니다(같은 이름이 있으면 "대치"). dmg는 Finder 사이드바에서 꺼냅니다.
+2. 서명·격리 속성을 확인합니다(앱 파일만 읽음):
+
+```bash
+codesign -dv --verbose=2 "/Applications/Autoplay Jazz.app"
+xattr -l "/Applications/Autoplay Jazz.app"
+```
+
+- [ ] `Signature=adhoc`, `Identifier=com.annkim7.autoplayjazz`
+- [ ] `com.apple.quarantine` 있음 / 없음 (기록. 직접 만든 dmg는 보통 없음)
+
+3. 먼저 **읽기 전용**으로 열어 `~/scripts` 감지를 봅니다(M7 완료 조건 "같은 Mac에서 설치 → `~/scripts` 감지"):
+
+```bash
+JAZZ_DESKTOP_MODE=live-readonly "/Applications/Autoplay Jazz.app/Contents/MacOS/Autoplay Jazz"
+```
+
+- [ ] 창에 "읽기 전용" 안내가 보이고, 실제 알람 목록이 보임(`~/scripts`를 찾음). "복사본"·섞인 상태 안내가 보이면 멈추고 알려 주세요
+- [ ] Dock에 남경 님 아이콘이 보임 → Cmd+Q로 종료
+
+### D. Gatekeeper (릴리스 뒤, M7 D4)
+
+같은 Mac에서 만든 dmg에는 격리 속성이 붙지 않아 경고가 안 뜰 수 있습니다. 그래서 **v5.0 릴리스를 올린 뒤** GitHub 릴리스 화면에서 dmg를 브라우저로 받아 확인합니다.
+
+```bash
+shasum -a 256 ~/Downloads/Autoplay-Jazz-5.0.0-arm64.dmg
+xattr -l ~/Downloads/Autoplay-Jazz-5.0.0-arm64.dmg
+```
+
+- [ ] SHA-256이 릴리스에 적은 값과 같음
+- [ ] 받은 dmg에 `com.apple.quarantine` 있음 / 없음 (기록)
+- [ ] 받은 dmg에서 Applications로 옮긴 뒤 **처음 더블클릭**: 경고 문구, 열기까지 한 일(시스템 설정 › 개인정보 보호 및 보안 › "그래도 열기" 등), Control+클릭 → 열기가 되는지 기록
+- [ ] 결과를 [결정 기록 "Gatekeeper 결과"](decisions.md#gatekeeper-결과-d4-릴리스-뒤-남경-님-기록) 표에 적음
+- 이 단계에서 앱을 열면 live로 켜집니다(실제 `~/scripts` 연결). 적용은 하지 않고 화면만 확인한 뒤 Cmd+Q로 끕니다.

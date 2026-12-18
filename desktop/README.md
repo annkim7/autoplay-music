@@ -28,7 +28,7 @@ npm run dev      # 개발 창 (Electron 바이너리는 첫 실행 때 내려받
 - 페이지 이동·새 창·`<webview>`·권한 요청은 모두 거부
 - CSP(`src/shared/csp.ts`, ADR-0001 6절 원문): 빌드된 `index.html`에 meta 태그로 들어갑니다(주 경로). 개발 서버가 아닐 때는 응답 헤더로도 붙이지만, `file://`에서 이 훅이 불리는지는 아직 확인 전입니다(M4 E2E/M7). **개발 서버(`npm run dev`)에는 M3부터 개발 서버 전용 완화 CSP**가 응답 헤더로 붙습니다(아래 "M3"). CSP 확인은 `npm run build && npm run preview`로 하고, DevTools 콘솔에 CSP 경고가 0건인지 봅니다
 - IPC는 발신 프레임이 앱 페이지일 때만 응답합니다. preload는 읽기 함수(M3)와 쓰기 함수 4개·초안 상태 함수(M4)만 노출합니다
-- Electron Fuses 값은 `src/shared/fuses.ts`에 고정돼 있고, 바이너리에 적용하는 것은 패키징(M7)에서 합니다
+- Electron Fuses 값은 `src/shared/fuses.ts`에 고정돼 있고, 바이너리에는 M6b 패키징부터 적용합니다(electron-builder `electronFuses`, 아래 "패키징")
 - 자식 프로세스는 `src/main/proc.ts`의 `spawnChild()`로만 실행합니다(S7). 자세한 내용은 아래 "S7 lint의 범위"와 "사이드카 관리자 (M2b)"
 - 개발 실행의 `userData`는 `desktop/.dev-home/userData`로 분리됩니다(gitignore)
 
@@ -408,7 +408,7 @@ M5는 두 단계입니다. **1단계**는 결정과 무관한 순수 모듈, **2
 |---|---|---|
 | Q-M5-1 적용된 값·열린 탭 | **B: API만** | 설치 폴더의 상태 파일을 읽지 않고 파일 감시도 없음. 다음 알람은 `/api/status`의 등록된 예약(`<PREFIX><id>.start` + `StartCalendarInterval`)과 `/api/config`의 이름. 정지 ② 대상은 등록된 예약 라벨의 id ∪ config id(`test` 제외), 24시간 판단은 `jazz.sh` |
 | Q-M5-2 앱 설정 | **가: 3개, 모두 기본 꺼짐** | 로그인 시 자동 실행 · 창 없이 시작 · 메뉴 막대에 시각. userData의 `app-settings.json`(쓰기는 FsGuard, 0600) |
-| Q-M5-3 아이콘 | **가: 코드로 만든 음표** | `trayIcon.ts`가 `zlib`으로 16·32px PNG를 만들고 템플릿 이미지로 씀(레포에 바이너리 없음) |
+| Q-M5-3 아이콘 | **가: 코드로 만든 음표** | `trayIcon.ts`가 `zlib`으로 16·32px PNG를 만들고 템플릿 이미지로 씀(트레이 아이콘은 레포에 바이너리 없음. M7의 **앱 아이콘**은 별도로 `build/icon/`의 PNG·`.icns`를 커밋, 아래 "패키징") |
 | Q-M5-4 적용 중 재생·정지 | **나: 대기 후 실행** | `trayActions.ts` (아래 규칙) |
 | Q-M5-5 알람 0개 | **가: 저장·적용 비활성 + 이유** | 버튼 옆 "알람은 하나 이상 있어야 합니다"(main 검증 문구와 같은 상수). Tray의 "지금 재생"도 0개면 비활성 |
 
@@ -521,27 +521,46 @@ DockController (dock.ts) · AppSettingsStore (appSettings.ts) · loginItem.ts
 
 기존 `desktop` job(등급 `full`)의 step으로 **`main` push에서만** 돕니다(PR에서는 돌지 않음, 2026-12-16 #57 D4=B). 실패할 때만 `test-results/`·`playwright-report/`를 7일 보관합니다. PR 필수 스모크는 Vitest `applySmoke.test.ts`입니다.
 
-## 패키징 (M6b, 로컬 전용)
+## 패키징 (M6b·M7, 로컬 전용)
 
-electron-builder 26.18.0(2026-12-17 승인)으로 **같은 Mac에서 쓰는 ad-hoc 서명 `.app`** 을 만듭니다. CI는 패키징하지 않습니다(워크플로 변경 없음). `.dmg`·아이콘·릴리스는 M7입니다.
+electron-builder 26.18.0(2026-12-17 승인)으로 **같은 Mac에서 쓰는 ad-hoc 서명 `.app`** 과 배포용 **`.dmg`**(M7, #62)를 만듭니다. Apple Silicon(arm64) 전용입니다(Q5). CI는 패키징하지 않습니다(워크플로 변경 없음).
 
 ```bash
 # desktop/에서
 npm run package          # electron-vite build → electron-builder (macOS arm64, 대상 dir)
 npm run inspect:package  # 산출물 검사(읽기만). 실패하면 종료 코드 1
+npm run package:dmg      # (M7) 같은 빌드 → dist/Autoplay-Jazz-<버전>-arm64.dmg
 ```
 
-- 산출물: `dist/mac-arm64/Autoplay Jazz.app` (`dist/`는 gitignore)
+- 산출물: `dist/mac-arm64/Autoplay Jazz.app`, `dist/Autoplay-Jazz-5.0.0-arm64.dmg` (`dist/`는 gitignore)
+- 앱 버전: `package.json`의 `version`(5.0.0, M7 D2). 앱 정보와 dmg 이름에 나옴
 - 설정: `electron-builder.config.ts`
   - `appId` `com.annkim7.autoplayjazz`, ad-hoc 서명(`identity: '-'`), 공증 없음
+  - `mac.target`은 `dir` 하나. dmg는 `package:dmg`의 `--mac dmg`가 고름(CLI 대상이 먼저 적용)
+  - `dmg`(상수 `DMG`): 파일 이름 `Autoplay-Jazz-${version}-${arch}.${ext}`(공백 없음), 창 540×380에 앱과 `/Applications` 링크, `writeUpdateInfo: false`(자동 업데이트 없음)
+  - 앱 아이콘 `mac.icon: 'build/icon/icon.icns'`(M7 D1). 원본은 남경 님이 준 `build/icon/icon-1024.png`(1024×1024)이고, `.icns`는 `sips`+`iconutil`로 만들어 **둘 다 커밋**합니다. 패키징 때 `Contents/Resources/icon.icns`로 복사되고 기본 `electron.icns`는 지워짐. 그림을 바꾸면 `.icns`를 다시 만들어 함께 커밋
   - asar 안에는 `out/**`·`package.json`만. electron-builder가 따로 넣는 production dependencies(react 등)는 `files` 맨 앞의 `'!**/*'`로 뺍니다(번들에 이미 포함, 이유는 설정 파일 `FILES` 주석. `bundle.test.ts`가 main·preload가 electron·node 내장 모듈만 require함을 확인)
   - `sidecar.py`는 asar 밖 `Contents/Resources/python/sidecar.py`(`extraResources`). 앱은 `src/main/appPaths.ts`로 이 위치를 찾음
   - Fuse 값은 `src/shared/fuses.ts`에서 가져옴(app-builder-lib이 서명 직전에 적용)
   - Electron은 `node_modules/electron/dist`를 복사(내려받지 않음). Electron 실행 파일이 없으면 위 E2E 절 2번처럼 복원
 - 검사(`scripts/inspectPackage.ts`, 자식 프로세스 없음):
-  - asar 안 최상위 `python/`·`dev/`·`e2e/`·`test/`·`src/` 0건, `fakebin`·`.dev-home`·`node_modules` 0건, `out/`·`package.json` 밖 항목 0건, `out/main/index.js` 있음
+  - asar 안 최상위 `python/`·`dev/`·`e2e/`·`test/`·`tests/`·`src/` 0건, `fakebin`·`.dev-home`·`tests`·`__pycache__`·`node_modules` 0건, `out/`·`package.json` 밖 항목 0건, `out/main/index.js` 있음
   - `Resources/python`에는 `sidecar.py` 하나만
-  - `Resources`에 `fakebin`·`.dev-home` 0건
+  - `Resources`에 `fakebin`·`.dev-home`·`tests`·`__pycache__` 0건
+  - `Resources/icon.icns`(icns 형식) 있음, `electron.icns` 없음
+- dmg 검사(M7): 마운트·해제는 사람이 합니다(TS에서 `hdiutil`을 부르지 않음, S7). 마운트 위치는 저장소 안(`dist/`)으로 둡니다.
+
+  ```bash
+  # desktop/에서
+  hdiutil attach -readonly -nobrowse -mountpoint dist/dmg-mnt dist/Autoplay-Jazz-5.0.0-arm64.dmg
+  npm run inspect:package -- --dmg-root dist/dmg-mnt
+  plutil -p "dist/dmg-mnt/Autoplay Jazz.app/Contents/Info.plist"   # CFBundleIconFile = icon.icns, 버전 5.0.0
+  hdiutil detach dist/dmg-mnt
+  ```
+
+  - 최상위에 `Autoplay Jazz.app`(폴더)과 `Applications`(링크, 대상 `/Applications`)가 있고, 그 밖에는 허용 숨김 항목(`DMG_ALLOWED_HIDDEN`)만. 앱에는 위 검사 전체를 돌림
+  - 실기기 설치 확인은 [M6b 체크리스트 부록](../docs/desktop/m6b-device-checklist.md#부록-m7-dmg-설치-확인)
+- 릴리스: `release-notes/create-releases.sh <v5.0 대상 커밋 40자>`가 dmg 하나를 v5.0 릴리스에 올립니다. 실행은 머지 뒤 남경 님이 별도 승인하고 직접 합니다([결정 기록 M7 D5](../docs/desktop/decisions.md#m7-결정-2026-12-18-62))
 - 패키징된 앱은 아무 설정 없이 열면 **live**(실제 `~/scripts`)입니다. 실기기 확인은 [M6b 체크리스트](../docs/desktop/m6b-device-checklist.md) 순서대로 하고, 처음에는 `JAZZ_DESKTOP_MODE=live-readonly`로 터미널에서만 엽니다.
 - 전후 스냅숏: `dev/m6b_snapshot.py`(사람이 실행, 해시·시각·크기만)
   - 테스트: `/usr/bin/python3 -m unittest -v desktop/dev/tests/test_m6b_snapshot.py`(저장소 루트, 임시 HOME·가짜 pmset)
@@ -551,10 +570,13 @@ npm run inspect:package  # 산출물 검사(읽기만). 실패하면 종료 코�
 - `npm`이 의존성 목록을 읽을 때 `~/.npm/_logs`에 로그를 남길 수 있습니다(npm 기본 동작).
 - 서명 단계가 `security find-identity`로 키체인의 서명 인증서 **목록**을 조회합니다(ad-hoc이라 인증서는 쓰지 않음, 읽기만).
 - 설정 파일(`.ts`)을 읽는 jiti가 변환 캐시를 `node_modules/.cache` 또는 임시 폴더에 둘 수 있습니다.
-- 업데이트 알림(네트워크)은 `NO_UPDATE_NOTIFIER=1`로 끕니다(`package` 스크립트).
+- 업데이트 알림(네트워크)은 `NO_UPDATE_NOTIFIER=1`로 끕니다(`package`·`package:dmg` 스크립트).
+- **dmg 빌드(`package:dmg`)는 네트워크에서 dmgbuild 도구 묶음을 내려받습니다**(`dmg-builder@1.2.5`의 `dmgbuild-bundle-arm64-75c8a6c.tar.gz`, SHA-256 고정, M7 D8 허용). 캐시는 `ELECTRON_BUILDER_CACHE="$(pwd)/.builder-cache"`로 저장소 안 `desktop/.builder-cache/`(gitignore)에 둡니다. 이 변수는 절대경로여야 합니다(상대경로면 `~/Library/Caches/electron-builder`로 감). 출처·버전은 [결정 기록 M7](../docs/desktop/decisions.md#dmg-빌드-때-내려받는-것-d8)
+- dmg를 만들고 마운트하는 동안 `hdiutil`이 시스템의 디스크 이미지 서비스를 씁니다(마운트 위치는 저장소 안).
 
 ## 다음 마일스톤
 
 - **M5:** 남경 님 화면 확인(위 수동 확인), 리뷰 반영
 - **M6:** M6a(Playwright E2E·CI·문서, 위 절)는 구현됨. M6b는 패키징(위 절)과 [실기기 체크리스트](../docs/desktop/m6b-device-checklist.md)
+- **M7:** `.dmg`·앱 아이콘·버전 5.0.0·`release-notes/v5.0.md`·릴리스 스크립트(#62, 위 "패키징"). 남은 것은 실기기 설치 확인과 릴리스(남경 님)
 - 전체 계획은 [결정 기록과 마일스톤](../docs/desktop/decisions.md)

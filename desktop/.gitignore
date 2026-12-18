@@ -5,3 +5,5 @@ dist/
 *.tsbuildinfo
 test-results/
 playwright-report/
+# electron-builder 다운로드 캐시(package:dmg가 ELECTRON_BUILDER_CACHE로 지정, M7 D8). build/icon/은 커밋함(D1)
+.builder-cache/
