@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, session, Tray } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, screen, session, Tray } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -35,7 +35,7 @@ import type { TrayViewPort } from './trayElectron'
 import { noteIconPng } from './trayIcon'
 import { spawnChildStopper, stopAlarms } from './trayStop'
 import { labelPrefix } from './vanishing'
-import { buildWindowOptions, hardenSession, hardenWebContents, isAppUrl } from './window'
+import { buildWindowOptions, hardenSession, hardenWebContents, isAppUrl, windowBackground } from './window'
 import { WriteFlow } from './writeFlow'
 
 const devServerUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
@@ -81,7 +81,12 @@ const dockCtl = new DockController({
 
 function createWindow(): void {
   dockCtl.onWindowOpening()
-  const win = new BrowserWindow(buildWindowOptions(join(__dirname, '../preload/index.js')))
+  const win = new BrowserWindow(
+    buildWindowOptions(join(__dirname, '../preload/index.js'), {
+      dark: nativeTheme.shouldUseDarkColors,
+      workArea: screen.getPrimaryDisplay().workAreaSize,
+    }),
+  )
   mainWindow = win
   draft.setDirty(false) // 새 창(새 renderer)은 초안이 없음
   win.on('close', (event) => draft.onWindowClose(event, () => win.close()))
@@ -454,6 +459,10 @@ if (gotLock) {
     else dockCtl.onNoWindowMaybe() // Tray 전용 시작: 창 없이, Dock도 숨김
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+    // macOS 화면 모드가 바뀌면 창 배경색(로드 전·크기 바꿀 때 보이는 바탕)만 맞춥니다. 화면 색은 renderer의 prefers-color-scheme
+    nativeTheme.on('updated', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors))
     })
   })
 }

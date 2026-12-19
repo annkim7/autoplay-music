@@ -4,10 +4,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { cspFor, devRendererCsp, RENDERER_CSP } from '../src/shared/csp'
 import {
   buildWindowOptions,
+  fitWindowSize,
   hardenSession,
   hardenWebContents,
   isAppUrl,
   secureWebPreferences,
+  windowBackground,
   withCspHeader,
 } from '../src/main/window'
 
@@ -42,6 +44,38 @@ describe('secure defaults', () => {
     const o = buildWindowOptions('/p.js')
     expect(o.title).toBe('Autoplay Jazz')
     expect(o.show).toBe(false)
+  })
+})
+
+describe('포스터 창 옵션 (#65)', () => {
+  it('기본 1440×900, 최소 960×600, hiddenInset, 신호등 (28, 24), 라이트 배경', () => {
+    const o = buildWindowOptions('/p.js')
+    expect(o).toMatchObject({
+      width: 1440,
+      height: 900,
+      minWidth: 960,
+      minHeight: 600,
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 28, y: 24 },
+      backgroundColor: '#EEEDEA',
+    })
+  })
+
+  it('다크면 배경 #0B0B0B, 보안 기본값은 그대로', () => {
+    const o = buildWindowOptions('/p.js', { dark: true })
+    expect(o.backgroundColor).toBe('#0B0B0B')
+    expect(windowBackground(false)).toBe('#EEEDEA')
+    expect(o.webPreferences).toEqual(secureWebPreferences('/p.js'))
+  })
+
+  it('작업 영역이 작으면 비율을 지켜 줄이고, 최소 크기 아래로는 줄이지 않음 (#65-D9)', () => {
+    expect(fitWindowSize(undefined)).toEqual({ width: 1440, height: 900 })
+    expect(fitWindowSize({ width: 2560, height: 1415 })).toEqual({ width: 1440, height: 900 })
+    // 1440×900 화면: 메뉴 막대를 뺀 작업 영역 1440×875 → 875/900 비율
+    expect(fitWindowSize({ width: 1440, height: 875 })).toEqual({ width: 1400, height: 875 })
+    expect(fitWindowSize({ width: 800, height: 500 })).toEqual({ width: 960, height: 600 })
+    expect(fitWindowSize({ width: 0, height: 0 })).toEqual({ width: 1440, height: 900 })
+    expect(buildWindowOptions('/p.js', { workArea: { width: 1440, height: 875 } })).toMatchObject({ width: 1400, height: 875 })
   })
 })
 

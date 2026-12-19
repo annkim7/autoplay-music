@@ -485,6 +485,28 @@ DockController (dock.ts) · AppSettingsStore (appSettings.ts) · loginItem.ts
 5. 적용 중(확인 대화상자가 떠 있을 때) 정지를 누르면 "⏳ 적용이 끝나면 실행됩니다" → 대화상자를 닫은 뒤 실행되고 "✓ HH:MM 정지 실행됨", 설정 창 "최근 로그"에 `stop [...]` 줄. 증거는 `.dev-home/scripts/jazz.log`(탭 기록이 없으면 `jazz.sh`가 osascript를 부르지 않아 `calls.log`에는 남지 않음).
 6. "창 없이 시작"을 켜고 다시 실행 → 창 없이 메뉴 막대만.
 
+## 포스터 화면 (#65, 최종 디자인 P8·P10)
+
+설정 창은 1440×900 한 장짜리 포스터입니다. 알람 하나를 크게 보여 주고, 아래 24시간 타임라인으로 다른 알람을 고릅니다. 결정은 [결정 기록 "#65 결정"](../docs/desktop/decisions.md).
+
+| 디자인 요소 | 데이터·동작 |
+|---|---|
+| 제목 | 선택한 알람의 이름(눌러서 바로 고침) |
+| start / end 큰 숫자 + ± | ± 한 번에 5분, 24시간을 넘으면 돎. 숫자를 누르면 직접 입력. end가 비면 "—"와 +(시작 + 30분) |
+| ONE HOUR OF JAZZ | 끝 − 시작(자정을 넘기면 다음 날), 끝이 없으면 `JAZZ UNTIL STOPPED` |
+| wake / THE MAC WAKES AT | 깨우기가 켜졌을 때만, 시작 − 미리 깨우기(분) |
+| NOW · NEXT IN | 지금 시각 · 메뉴 막대와 같은 "적용된 예약" 기준 남은 시간 |
+| 요일·검색어 | `days`·`query` |
+| 지금 재생해 보기 / 적용 | 재생 테스트 / 예전 "저장하고 적용"(같은 확인 대화상자·자동 백업) |
+| 타임라인 | 모든 알람 막대 + 지금 선, 막대를 누르면 그 알람 선택 |
+| SETTINGS · 설정 | 오른쪽 설정 패널: 알람 목록(이름·켜짐·볼륨·깨우기·재생 테스트·삭제), 알람 추가, 변경 되돌리기, 미리 깨우기, 저장(초안), 재생 정지, 앱 설정, 상태, 모드·버전·새로고침 |
+
+- 배너·결과 문구는 포스터 위쪽 가운데, 초안 상태 배지는 적용 버튼 아래에 있습니다.
+- 다크는 macOS 화면 모드를 그대로 따릅니다(`prefers-color-scheme`).
+- 파일: `src/renderer/src/{Stage,Backdrop,SettingsPanel}.tsx`, `src/renderer/src/poster/*`, 계산은 `draft.ts`(테스트 `test/draft.test.ts`).
+- 글꼴: Noto Sans KR · Outfit · Cormorant Garamond · Michroma(`@fontsource/*`, SIL Open Font License 1.1). 빌드할 때 `out/renderer/assets/`로 복사되어 오프라인에서도 보입니다. CSP에 `font-src`가 없어 `data:` 글꼴은 막히므로 `assetsInlineLimit: 0`입니다.
+- 배경 이미지 `src/renderer/src/assets/smoke-{light,dark}.webp`: 남경 님이 만든 2880×1800 원본을 `cwebp -q 80`으로 변환.
+
 ## E2E (M6, Playwright)
 
 패키징 전 앱(`out/` + node_modules의 Electron)을 테스트마다 임시 앱 루트에서 sandbox로 띄웁니다. 격리 방식·알려진 예외는 [안전 규칙 S4 "E2E 격리"](../docs/desktop/safety-rules.md#e2e-격리-s4-m6).
@@ -579,4 +601,5 @@ npm run package:dmg      # (M7) 같은 빌드 → dist/Autoplay-Jazz-<버전>-ar
 - **M5:** 남경 님 화면 확인(위 수동 확인), 리뷰 반영
 - **M6:** M6a(Playwright E2E·CI·문서, 위 절)는 구현됨. M6b는 패키징(위 절)과 [실기기 체크리스트](../docs/desktop/m6b-device-checklist.md)
 - **M7:** `.dmg`·앱 아이콘·버전 5.0.0·`release-notes/v5.0.md`·릴리스 스크립트(#62, 위 "패키징"). 남은 것은 실기기 설치 확인과 릴리스(남경 님)
+- **최종 디자인(#65):** 포스터 화면(위 절). 그다음 M8 포트폴리오(#64)
 - 전체 계획은 [결정 기록과 마일스톤](../docs/desktop/decisions.md)

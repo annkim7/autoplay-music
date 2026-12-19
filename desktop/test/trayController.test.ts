@@ -156,7 +156,7 @@ describe('TrayController: 표시', () => {
     expect(label(t.menus[0] ?? [], 'next-alarm')).toBe('다음 알람: 불러오는 중')
     await flush()
     expect(label(t.last(), 'next-alarm')).toBe('다음 알람: 화 08:00 아침 재즈 (적용됨)')
-    expect(t.states.at(-1)).toMatchObject({ nextAlarm: '화 08:00 아침 재즈', nextTime: '08:00', known: true, dirty: false })
+    expect(t.states.at(-1)).toMatchObject({ nextAlarm: '화 08:00 아침 재즈', nextTime: '08:00', nextDayLetter: 'T', known: true, dirty: false })
     expect(t.ctl.state.nextAlarm).toBe('화 08:00 아침 재즈')
   })
 

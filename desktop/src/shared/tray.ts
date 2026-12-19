@@ -36,6 +36,11 @@ export interface TrayStateView {
   readonly nextAlarm?: string
   /** 메뉴 막대 제목용 "08:00" */
   readonly nextTime?: string
+  /**
+   * 다음 알람의 요일 한 글자(`MTWRFSU`, 적용된 값 기준). 설정 창의 `NEXT IN 10H 46M`을 renderer가 벽시계로 계산할 때
+   * `nextTime`과 함께 씁니다(#65). epoch 시각은 싣지 않습니다(`NextAlarm.at`은 DST에서 밀려 표시에 쓰지 않음).
+   */
+  readonly nextDayLetter?: string
   /** `/api/config`를 받지 못했으면 false (dirty·broken을 모름) */
   readonly known: boolean
   readonly dirty: boolean

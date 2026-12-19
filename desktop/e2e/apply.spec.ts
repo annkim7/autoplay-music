@@ -1,33 +1,35 @@
 /**
- * M6 P2 E2E 시나리오 1·2·3 (#57): 폼에서 "저장하고 적용" → 네이티브 확인(스텁) → 결과. S15·S17·S18.
+ * M6 P2 E2E 시나리오 1·2·3 (#57): 폼에서 "적용"(#65 전 이름 "저장하고 적용") → 네이티브 확인(스텁) → 결과. S15·S17·S18.
  * test/applySmoke.test.ts(Vitest, main 흐름만)의 실제 창 버전입니다. 픽스처는 helpers/scenario.ts.
  * 모두 임시 앱 루트의 sandbox(가짜 명령, `<root>/.dev-home`)에서만 돕니다.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Page } from '@playwright/test'
 import { dialogCalls } from './helpers/dialogStub'
 import { expect, test } from './helpers/fixtures'
 import {
   agentsDir,
+  applyButton,
   backupsDir,
   banner,
   changingCalls,
+  closeSettings,
   copyLocation,
   draftTags,
   expectSafeDialog,
   ipcBarrier,
   listBackups,
   openForm,
+  openSettings,
   outcome,
   P,
   registerExample,
+  revertDraft,
   scriptsDir,
   stateDir,
   withApp,
 } from './helpers/scenario'
 
-const applyButton = (win: Page) => win.getByRole('button', { name: '저장하고 적용' })
 const alarmsJson = (root: string): string => join(root, 'alarms.json')
 
 test('1. smoke: 409 cancel changes nothing — 복사본 확인에서 취소하면 launchctl 0줄·백업 0개', async ({ tempApp: tmp }) => {
@@ -37,7 +39,7 @@ test('1. smoke: 409 cancel changes nothing — 복사본 확인에서 취소하�
     const win = await openForm(app)
     await expect(banner(win, '복사본에서 실행 중')).toBeVisible()
     await applyButton(win).click()
-    await expect(outcome(win)).toContainText('저장하고 적용: 취소함')
+    await expect(outcome(win)).toContainText('적용: 취소함')
 
     const calls = await dialogCalls(app)
     expect(calls).toHaveLength(1)
@@ -61,15 +63,17 @@ test('2. delete warning cancel (S17) — 알람 삭제 뒤 적용, 경고에서 
   const before = readFileSync(alarmsJson(scriptsDir(tmp)))
   await withApp(tmp, { dialogs: [0] }, async (app) => {
     const win = await openForm(app)
+    await openSettings(win)
     const rows = win.locator('table.editor tbody tr')
     await expect(rows).toHaveCount(2)
     await expect(rows.nth(1).locator('input[type="text"]').first()).toHaveValue('수면 재즈')
     await rows.nth(1).getByRole('button', { name: '삭제' }).click()
     await expect(rows).toHaveCount(1)
     await expect(draftTags(win).nth(0)).toHaveText('초안: 저장하지 않은 변경이 있습니다')
+    await closeSettings(win)
 
     await applyButton(win).click()
-    await expect(outcome(win)).toContainText('저장하고 적용: 취소함')
+    await expect(outcome(win)).toContainText('적용: 취소함')
     const calls = await dialogCalls(app)
     expect(calls).toHaveLength(1)
     expectSafeDialog(calls[0], '사라지는 예약', ['취소', '예약을 지우고 적용'])
@@ -83,7 +87,7 @@ test('2. delete warning cancel (S17) — 알람 삭제 뒤 적용, 경고에서 
     expect(existsSync(join(agentsDir(tmp), `${P}sleep.start.plist`))).toBe(true)
     // 고치던 초안은 그대로 남음 → 종료 때 미저장 확인이 뜨지 않게 되돌림
     await expect(rows).toHaveCount(1)
-    await win.getByRole('button', { name: '변경 되돌리기' }).click()
+    await revertDraft(win)
     await expect(draftTags(win).nth(0)).toHaveText('초안: 저장된 설정과 같습니다')
     await ipcBarrier(win)
   })
@@ -94,7 +98,7 @@ test('3. 409 확인 → 다시 전송: 백업을 만들고 com.jazzdev.jazz.* �
   await withApp(tmp, { dialogs: [1] }, async (app) => {
     const win = await openForm(app)
     await applyButton(win).click()
-    await expect(outcome(win)).toContainText('저장하고 적용 완료', { timeout: 60_000 })
+    await expect(outcome(win)).toContainText('적용 완료', { timeout: 60_000 })
 
     const calls = await dialogCalls(app)
     expect(calls).toHaveLength(1)

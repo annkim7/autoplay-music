@@ -30,5 +30,8 @@ export default defineConfig({
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
     plugins: [react(), injectCsp()],
+    // #65: 작은 에셋(글꼴 조각 woff2 등)을 data:로 인라인하지 않습니다. CSP에 font-src가 없어 data: 글꼴은 막히므로
+    // 모두 ./assets/ 파일로 둡니다(test/bundle.test.ts가 빌드 결과에 data: 글꼴이 없는지 봄)
+    build: { assetsInlineLimit: 0 },
   },
 })

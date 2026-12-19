@@ -21,18 +21,26 @@ describe('emptyDraftReason (Q-M5-5)', () => {
     expect(emptyDraftReason(undefined)).toBeUndefined()
   })
 
-  it('App.tsx: 저장(초안)·저장하고 적용만 canStore/canStoreApply, 재생 테스트·정지는 canSave 그대로', () => {
-    const src = readFileSync(resolve(__dirname, '../src/renderer/src/App.tsx'), 'utf8')
-    expect(src).toContain('const canStore = canSave && !emptyReason')
-    expect(src).toContain('const canStoreApply = canApply && !emptyReason')
-    const saveBtn = src.slice(src.indexOf('disabled={!canStore}'), src.indexOf('저장(초안)\n'))
-    expect(saveBtn).toContain("window.jazz.save(")
-    const applyBtn = src.slice(src.indexOf('disabled={!canStoreApply}'), src.indexOf('저장하고 적용\n'))
+  // #65: 버튼이 포스터(적용·지금 재생해 보기)와 설정 패널(저장(초안)·재생 테스트·재생 정지)로 나뉨. 규칙은 그대로입니다.
+  it('저장(초안)·적용만 canStore/canStoreApply, 재생 테스트·정지는 canSave 그대로 (App·Poster·SettingsPanel)', () => {
+    const read = (p: string) => readFileSync(resolve(__dirname, '../src/renderer/src', p), 'utf8')
+    const app = read('App.tsx')
+    const poster = read('poster/Poster.tsx')
+    const panel = read('SettingsPanel.tsx')
+    expect(app).toContain('const canStore = canSave && !emptyReason')
+    expect(app).toContain('const canStoreApply = canApply && !emptyReason')
+    expect(app).toContain('canStore={canStore}')
+    expect(app).toContain('canStoreApply={canStoreApply}')
+    const saveBtn = panel.slice(panel.indexOf('disabled={!canStore}'), panel.indexOf('저장(초안)\n'))
+    expect(saveBtn).toContain('window.jazz.save(')
+    const applyBtn = poster.slice(poster.indexOf('disabled={!canStoreApply}'), poster.indexOf('          적용\n'))
     expect(applyBtn).toContain('window.jazz.apply(')
-    // 재생 테스트·재생 정지 버튼은 여전히 canSave
-    expect(src).toMatch(/disabled=\{!canSave\}[\s\S]{0,400}testPlay[\s\S]{0,200}재생 테스트/)
-    expect(src).toMatch(/disabled=\{!canSave\}[^\n]*testStop/)
-    expect(src).toContain('{emptyReason && <span className="reason empty-reason">{emptyReason}</span>}')
+    // 재생 테스트·지금 재생해 보기·재생 정지 버튼은 여전히 canSave
+    expect(panel).toMatch(/disabled=\{!canSave\}[\s\S]{0,400}testPlay[\s\S]{0,200}재생 테스트/)
+    expect(poster).toMatch(/disabled=\{!canSave \|\| !a\}[\s\S]{0,400}testPlay[\s\S]{0,200}지금 재생해 보기/)
+    expect(panel).toMatch(/disabled=\{!canSave\}[^\n]*testStop/)
+    expect(panel).toContain('{emptyReason && <span className="reason empty-reason">{emptyReason}</span>}')
+    expect(poster).toContain('{emptyReason && <span className="tag reason empty-reason">{emptyReason}</span>}')
   })
 })
 

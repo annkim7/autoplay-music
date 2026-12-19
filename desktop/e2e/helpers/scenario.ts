@@ -127,12 +127,33 @@ export function readText(p: string): string {
 
 export { pidAlive }
 
+/** 포스터의 "적용" 버튼(예전 "저장하고 적용", #65-D6). 설정 패널의 "저장(초안)"·"변경 되돌리기"와 겹치지 않게 정확히 */
+export const applyButton = (win: Page) => win.getByRole('button', { name: '적용', exact: true })
+/** 포스터 제목(선택한 알람 = 처음엔 첫 알람)의 이름 입력 (#65-D7) */
+export const nameInput = (win: Page) => win.getByLabel('알람 이름', { exact: true })
+
 /** 첫 창을 받고 폼이 준비될 때까지(사이드카 ready → 설정 불러옴 → 적용 버튼 켜짐) 기다림 */
 export async function openForm(app: ElectronApplication): Promise<Page> {
   const win = await app.firstWindow()
   await expect(win).toHaveTitle('Autoplay Jazz')
-  await expect(win.getByRole('button', { name: '저장하고 적용' })).toBeEnabled({ timeout: 45_000 })
+  await expect(applyButton(win)).toBeEnabled({ timeout: 45_000 })
   return win
+}
+
+/** 설정 패널(#65-D2) 열기·닫기. 알람 목록·추가·되돌리기·미리 깨우기·저장(초안)은 패널 안에 있습니다 */
+export async function openSettings(win: Page): Promise<void> {
+  await win.getByRole('button', { name: 'Settings · 설정' }).click()
+  await expect(win.getByRole('dialog', { name: 'Settings · 설정' })).toBeVisible()
+}
+export async function closeSettings(win: Page): Promise<void> {
+  await win.keyboard.press('Escape')
+  await expect(win.getByRole('dialog')).toHaveCount(0)
+}
+/** 패널을 열어 "변경 되돌리기"를 누르고 닫음 */
+export async function revertDraft(win: Page): Promise<void> {
+  await openSettings(win)
+  await win.getByRole('button', { name: '변경 되돌리기' }).click()
+  await closeSettings(win)
 }
 
 /** 폼 상태 표시 3개(초안·적용 상태·적용됨 다음 알람) */

@@ -8,7 +8,7 @@
  */
 import { dialogCalls } from './helpers/dialogStub'
 import { expect, test } from './helpers/fixtures'
-import { banner, draftTags, ipcBarrier, markBroken, openForm, outcome, P, watchCsp, withApp } from './helpers/scenario'
+import { applyButton, banner, draftTags, ipcBarrier, markBroken, nameInput, openForm, outcome, P, revertDraft, watchCsp, withApp } from './helpers/scenario'
 
 test('6a. no CSP violations — 초안·적용됨 표시와 배너가 적용 전후로 바뀌고 CSP 위반 0', async ({ tempApp: tmp }) => {
   await withApp(tmp, {}, async (app) => {
@@ -26,17 +26,17 @@ test('6a. no CSP violations — 초안·적용됨 표시와 배너가 적용 전
     await expect(banner(win, '복사본에서 실행 중')).toHaveCount(0)
 
     // 초안 고침 → 되돌림
-    const name = win.locator('table.editor tbody tr').nth(0).locator('input[type="text"]').first()
+    const name = nameInput(win)
     await name.fill('아침 재즈 E2E')
     await expect(tags.nth(0)).toHaveText('초안: 저장하지 않은 변경이 있습니다')
     await expect(tags.nth(0)).toHaveClass(/warn/)
-    await win.getByRole('button', { name: '변경 되돌리기' }).click()
+    await revertDraft(win)
     await expect(tags.nth(0)).toHaveText('초안: 저장된 설정과 같습니다')
     await ipcBarrier(win)
 
     // 적용(확인 대화상자 없음: 복사본 아님, 지워지는 예약 없음)
-    await win.getByRole('button', { name: '저장하고 적용' }).click()
-    await expect(outcome(win)).toContainText('저장하고 적용 완료', { timeout: 60_000 })
+    await applyButton(win).click()
+    await expect(outcome(win)).toContainText('적용 완료', { timeout: 60_000 })
     await expect(tags.nth(1)).toHaveText('적용됨: 저장된 설정이 실제 예약과 같습니다')
     await expect(tags.nth(1)).toHaveClass(/ok/)
     await expect(banner(win, '적용되지 않은 변경')).toHaveCount(0)
