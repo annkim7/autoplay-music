@@ -22,8 +22,10 @@ export function Timeline(p: { alarms: readonly DraftAlarm[]; selectedKey: string
             type="button"
             className={b.selected ? 'bar selected' : 'bar'}
             style={{ left: `${b.left}%`, width: `${b.width}%` }}
-            aria-label={`${b.name.trim() || '이름 없는 알람'} 선택`}
-            aria-pressed={b.selected}
+            // 자정 넘김 알람의 두 번째 조각은 같은 이름이 두 번 읽히지 않게 접근성 트리에서 뺍니다(클릭만 유지)
+            aria-label={b.continued ? undefined : `${b.name.trim() || '이름 없는 알람'} 선택`}
+            aria-pressed={b.continued ? undefined : b.selected}
+            aria-hidden={b.continued || undefined}
             tabIndex={b.continued ? -1 : 0}
             onClick={() => p.onSelect(b.key)}
           />

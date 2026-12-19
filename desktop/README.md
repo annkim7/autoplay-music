@@ -1,6 +1,6 @@
 # Autoplay Jazz 데스크톱 앱 (`desktop/`)
 
-Electron + React(TypeScript) 앱입니다. 기존 `jazz_settings.py`를 고치지 않고 사이드카로 감싸는 구조이며, 설계는 [ADR 목록](../docs/adr/README.md)과 [안전 규칙](../docs/desktop/safety-rules.md)에 있습니다. 지금은 **M4(편집·적용)** 단계입니다. 창에서 알람을 편집하고 저장(초안)·저장하고 적용·재생 테스트·정지를 할 수 있습니다. 적용 확인(복사본 409·사라지는 예약)과 자동 백업은 main이 맡습니다(아래 "편집·적용 (M4)").
+Electron + React(TypeScript) 앱입니다. 기존 `jazz_settings.py`를 고치지 않고 사이드카로 감싸는 구조이며, 설계는 [ADR 목록](../docs/adr/README.md)과 [안전 규칙](../docs/desktop/safety-rules.md)에 있습니다. 지금은 **M4(편집·적용)** 단계입니다. 창에서 알람을 편집하고 저장(초안)·적용·재생 테스트·정지를 할 수 있습니다. 적용 확인(복사본 409·사라지는 예약)과 자동 백업은 main이 맡습니다(아래 "편집·적용 (M4)").
 
 ## 실행
 
@@ -330,7 +330,7 @@ main WriteFlow (writeFlow.ts)
 | `src/main/appState.ts` | `writes`(쓰기 버튼과 꺼진 이유), `pendingPost`(진행 중 POST·시작 시각·시작 뒤 마지막 ping), `lastBackup` |
 | `src/main/health.ts` | `onResult` 콜백(ping 결과를 앱 상태로) |
 | `src/shared/schema.ts` | 쓰기 payload 검증 `parseSettingsInput`·`parseAlarmInput`(모양·타입만. 시간·요일·볼륨 등 의미 검증은 서버 `validate()` 한 벌), 오류 종류 `cancelled`·`backup-failed`·`busy` |
-| `src/renderer/src/draft.ts`·`App.tsx` | 편집 폼(추가·삭제·요일·깨우기 등), 저장(초안)·저장하고 적용·행별 재생 테스트·재생 정지·변경 되돌리기. "초안: …"과 "적용됨/적용 안 됨: …"을 따로 표시. 쓰기 버튼은 `writes`에 따라 끄고 이유 표시 |
+| `src/renderer/src/draft.ts`·`App.tsx` | 편집 폼(추가·삭제·요일·깨우기 등), 저장(초안)·적용·행별 재생 테스트·재생 정지·변경 되돌리기. "초안: …"과 "적용됨/적용 안 됨: …"을 따로 표시. 쓰기 버튼은 `writes`에 따라 끄고 이유 표시 |
 
 ### 안전장치
 
@@ -479,7 +479,7 @@ DockController (dock.ts) · AppSettingsStore (appSettings.ts) · loginItem.ts
 ### 수동 확인 (남경 님 화면, sandbox)
 
 1. `python3 dev/prepare_dev_home.py` 후 앱 실행 → 메뉴 막대에 음표(라이트/다크 둘 다), 메뉴에 "다음 알람: 불러오는 중" → 잠시 뒤 "적용된 알람 없음"(sandbox는 적용 전).
-2. 설정 창에서 저장하고 적용 → 메뉴가 "다음 알람: … (적용됨)"으로 바뀜. 폼만 고치고 저장하면 "⚠ 미적용 변경 있음".
+2. 설정 창에서 적용 → 메뉴가 "다음 알람: … (적용됨)"으로 바뀜. 폼만 고치고 저장하면 "⚠ 미적용 변경 있음".
 3. 앱 설정의 "메뉴 막대에 시각 표시"를 켜면 음표 옆에 "08:00", 끄면 사라짐.
 4. 창을 닫으면 Dock 아이콘이 사라지고 메뉴의 "설정 열기"로 다시 열면 Dock이 돌아옴. "종료"는 기존 확인 흐름.
 5. 적용 중(확인 대화상자가 떠 있을 때) 정지를 누르면 "⏳ 적용이 끝나면 실행됩니다" → 대화상자를 닫은 뒤 실행되고 "✓ HH:MM 정지 실행됨", 설정 창 "최근 로그"에 `stop [...]` 줄. 증거는 `.dev-home/scripts/jazz.log`(탭 기록이 없으면 `jazz.sh`가 osascript를 부르지 않아 `calls.log`에는 남지 않음).

@@ -294,40 +294,43 @@ export function App() {
           )}
         </div>
 
-        {draft && (
-          <Poster
-            draft={draft}
-            alarm={selectedAlarm}
-            selectedKey={selectedKey}
-            onSelect={select}
-            update={update}
-            locked={locked}
-            busy={busy}
-            canSave={canSave}
-            canStoreApply={canStoreApply}
-            canAdd={!busy && draft.alarms.length < MAX_ALARMS}
-            writes={writes}
-            emptyReason={emptyReason}
-            status={st}
-            shownDirty={shownDirty}
-            tray={tray}
-            now={clock}
-            run={run}
-            onAddFirst={() => add(true)}
-            nameRef={nameRef}
-          />
-        )}
-        <button
-          ref={openRef}
-          type="button"
-          className="caps settings-open"
-          aria-haspopup="dialog"
-          aria-expanded={panelOpen}
-          onClick={() => setPanelOpen(true)}
-          style={{ position: 'absolute' }}
-        >
-          Settings · <span className="ko">설정</span>
-        </button>
+        {/* 설정 패널이 열린 동안 포스터·열기 버튼은 inert(가상 커서·Tab이 배경으로 새지 않게). 알림 줄은 결과를 읽어 줘야 하므로 제외 */}
+        <div className="poster-layer" inert={panelOpen}>
+          {draft && (
+            <Poster
+              draft={draft}
+              alarm={selectedAlarm}
+              selectedKey={selectedKey}
+              onSelect={select}
+              update={update}
+              locked={locked}
+              busy={busy}
+              canSave={canSave}
+              canStoreApply={canStoreApply}
+              canAdd={!busy && draft.alarms.length < MAX_ALARMS}
+              writes={writes}
+              emptyReason={emptyReason}
+              status={st}
+              shownDirty={shownDirty}
+              tray={tray}
+              now={clock}
+              run={run}
+              onAddFirst={() => add(true)}
+              nameRef={nameRef}
+            />
+          )}
+          <button
+            ref={openRef}
+            type="button"
+            className="caps settings-open"
+            aria-haspopup="dialog"
+            aria-expanded={panelOpen}
+            onClick={() => setPanelOpen(true)}
+            style={{ position: 'absolute' }}
+          >
+            Settings · <span className="ko">설정</span>
+          </button>
+        </div>
       </Stage>
 
       <SettingsPanel

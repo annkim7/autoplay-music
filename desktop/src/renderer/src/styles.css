@@ -235,6 +235,11 @@ input {
   border-bottom-color: var(--line);
   outline: none;
 }
+.title input:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 6px;
+  border-radius: 4px;
+}
 
 /* 시각 덩어리: start/end 라벨 + 큰 숫자 + ± 버튼 */
 .time-block {
@@ -371,6 +376,11 @@ input {
 }
 .search-group input:focus {
   outline: none;
+}
+.search-group input:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+  border-radius: 2px;
   border-bottom-color: var(--ink);
 }
 
@@ -706,4 +716,9 @@ td.row-actions button + button {
 }
 .empty-reason {
   color: var(--warn);
+}
+
+/* 설정 패널이 열리면 inert가 되는 포스터 층. 상자를 만들지 않아 절대 좌표는 그대로 무대 기준 */
+.poster-layer {
+  display: contents;
 }
