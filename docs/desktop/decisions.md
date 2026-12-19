@@ -182,8 +182,8 @@ GitHub 릴리스에서 받은 dmg 기준입니다.
 |---|---|
 | #65-D1 | 글꼴 4개를 앱 안에: `@fontsource/noto-sans-kr` 5.3.2, `@fontsource/outfit` 5.3.1, `@fontsource/cormorant-garamond` 5.3.1, `@fontsource/michroma` 5.3.1(`devDependencies`, 정확한 버전, 모두 SIL OFL 1.1) |
 | #65-D2 | 디자인에 없는 기능은 오른쪽 **설정 패널**(dialog: aria-modal, 열면 닫기 버튼에 포커스, Esc로 닫고 여는 버튼으로 복귀, Tab 가둠) |
-| #65-D3 | 연기 배경: 남경 님이 올린 `smoke-bg-light.png`(Gemini 원본)·`smoke-bg-dark.png`, 2880×1800 |
-| #65-D4 | webp 변환은 남경 님이 `cwebp -q 80`으로(`desktop/src/renderer/src/assets/smoke-*.webp`) |
+| #65-D3 | 배경: 남경 님이 올린 P8·P10 최종 배경 이미지 `P8-final-background-light.png`·`P10-final-background-dark.png`(2880×1800). 처음엔 `smoke-bg-*.png`를 썼으나 최종 화면과 연기 모양이 달라 12/19 교체 |
+| #65-D4 | webp 변환은 `cwebp -q 80`(`desktop/src/renderer/src/assets/smoke-*.webp`, 각 약 160KB) |
 | #65-D5 | 알람 0개면 포스터에 "알람 추가" 버튼 하나. 누르면 새 알람을 고르고 이름에 포커스 |
 | #65-D6 | 버튼·결과 문구·배너·**새** 백업 안내문의 "저장하고 적용" → "적용". 이미 만든 백업의 README는 그대로이므로 새 안내문에 "v5.0의 '저장하고 적용'과 같은 버튼"을 병기 |
 | #65-D7 | 포스터 제목(알람 이름)을 눌러 바로 고침(`aria-label="알람 이름"`) |
@@ -193,7 +193,7 @@ GitHub 릴리스에서 받은 dmg 기준입니다.
 
 구현 요지:
 - **창:** `titleBarStyle: 'hiddenInset'`, 신호등 (28, 24), 배경색 `#EEEDEA`/`#0B0B0B`(`nativeTheme.updated`에서 갱신). `window.ts`는 여전히 electron을 `import type`으로만 쓰고 다크 여부·작업 영역은 `index.ts`가 넘깁니다. 창 끌기는 축소되지 않는 창 셸 맨 위 40px 띠(`-webkit-app-region: drag`)
-- **무대:** 1440×900을 `min(w/1440, h/900)`로 통째로 축소(`stageScale`). 배경 세 겹(연기·가로줄·필름 질감)은 무대 밖
+- **무대:** 1440×900을 `min(w/1440, h/900)`로 통째로 축소(`stageScale`). 배경은 최종 배경 이미지 한 장(연기·가로줄·필름 질감이 이미지에 들어 있어 CSS로 덧그리지 않음)이고 무대 밖
 - **글꼴과 CSP:** CSP에 `font-src`가 없어 `data:` 글꼴은 막히므로 renderer 빌드에 `assetsInlineLimit: 0`. `bundle.test.ts`가 빌드된 CSS의 `url()`이 모두 파일(`data:` 0건)이고 네 글꼴 woff2가 있는지 봄. CSP 문자열은 그대로
 - **NEXT IN:** Tray 상태에 `nextDayLetter`(벽시계 요일)만 더하고 renderer가 `nextTime`과 함께 남은 분을 계산(`minutesUntil`). `NextAlarm.at`(epoch)은 DST에서 밀리므로 싣지 않음. main이 매 분 상태를 보내므로 오늘 지난 시각의 7일 감싸기는 1분 미만만 보임
 - **화면 계산:** `draft.ts`의 순수 함수(`shiftTime`·`durationMin`·`durationPhrase`·`wakeAt`·`daysPhrase`·`statusPhrase`·`minutesUntil`·`nextInPhrase`·`timelineBars`(자정 넘김은 두 조각, 끝이 비면 최소 20분)·`timelineLabels`(겹치면 선택 알람 → 지금 → 다른 알람 → 시각 숫자 순)·`nextSelection`·`resolveSelection`·`stageScale`)와 `test/draft.test.ts`

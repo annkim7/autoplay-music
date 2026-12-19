@@ -14,7 +14,6 @@
   --line: rgba(21, 21, 21, 0.35);
   --line-faint: rgba(21, 21, 21, 0.14);
   --other-alarm: #9c9c98;
-  --scanline: rgba(0, 0, 0, 0.025);
   --panel-bg: #f4f4f1;
   --warn: #8a5a00;
   --danger: #b4232a;
@@ -38,7 +37,6 @@
     --line: rgba(240, 240, 236, 0.4);
     --line-faint: rgba(240, 240, 236, 0.14);
     --other-alarm: #6a6a67;
-    --scanline: rgba(255, 255, 255, 0.02);
     --panel-bg: #121212;
     --warn: #f0b429;
     --danger: #ff7b7f;
@@ -101,34 +99,8 @@ input {
   inset: 0;
   width: 100%;
   height: 100%;
+  /* P8·P10 최종 배경 이미지를 그대로 씁니다. 연기 위치·필름 질감·가로줄이 이미지에 들어 있어 변형·덧그림 없음 */
   object-fit: cover;
-  transform: translate(-11%, 13%) scale(1.32);
-  mix-blend-mode: multiply;
-  opacity: 0.9;
-}
-.scanlines {
-  position: absolute;
-  inset: 0;
-  background: repeating-linear-gradient(0deg, var(--scanline) 0 1px, transparent 1px 4px);
-}
-.grain {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0.1;
-  mix-blend-mode: multiply;
-}
-@media (prefers-color-scheme: dark) {
-  .backdrop img {
-    mix-blend-mode: normal;
-    opacity: 1;
-    filter: brightness(0.95);
-  }
-  .grain {
-    opacity: 0.08;
-    mix-blend-mode: screen;
-  }
 }
 
 /* 1440×900 무대: 창 크기에 맞춰 통째로 축소(Stage.tsx), 남는 여백은 가운데 정렬 */

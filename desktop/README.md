@@ -505,7 +505,7 @@ DockController (dock.ts) · AppSettingsStore (appSettings.ts) · loginItem.ts
 - 다크는 macOS 화면 모드를 그대로 따릅니다(`prefers-color-scheme`).
 - 파일: `src/renderer/src/{Stage,Backdrop,SettingsPanel}.tsx`, `src/renderer/src/poster/*`, 계산은 `draft.ts`(테스트 `test/draft.test.ts`).
 - 글꼴: Noto Sans KR · Outfit · Cormorant Garamond · Michroma(`@fontsource/*`, SIL Open Font License 1.1). 빌드할 때 `out/renderer/assets/`로 복사되어 오프라인에서도 보입니다. CSP에 `font-src`가 없어 `data:` 글꼴은 막히므로 `assetsInlineLimit: 0`입니다.
-- 배경 이미지 `src/renderer/src/assets/smoke-{light,dark}.webp`: 남경 님이 만든 2880×1800 원본을 `cwebp -q 80`으로 변환.
+- 배경 이미지 `src/renderer/src/assets/smoke-{light,dark}.webp`: P8·P10 최종 배경 이미지(2880×1800, 연기·가로줄·필름 질감 포함)를 `cwebp -q 80`으로 변환. CSS로 위치를 옮기거나 질감을 덧그리지 않습니다.
 
 ## E2E (M6, Playwright)
 
