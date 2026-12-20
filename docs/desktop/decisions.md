@@ -226,7 +226,7 @@ GitHub 릴리스에서 받은 dmg 기준입니다.
 | # | 결정 |
 |---|---|
 | #64-D1 | 스크린샷은 남경 님이 sandbox 개발 앱(`prepare_dev_home.py --reset-data` 예제 데이터)에서 창 단위로 찍음. 패키징된 앱(live)은 쓰지 않음 |
-| #64-D2 | 데모 GIF는 앱 창 영역만 녹화한 `.mov`를 `ffmpeg`로 변환(설치는 별도 승인), ≤ 5MB |
+| #64-D2 | 데모 GIF는 남경 님이 앱 창만 녹화한 `.mov`를 변환, ≤ 5MB. 처음 안은 `ffmpeg` 설치였으나, macOS 기본 프레임워크(AVFoundation·ImageIO)만 쓰는 일회용 Swift 변환(저장소 밖)으로 바꿔 **새 도구 설치 없이** 만듦: 960px·12fps·9.6초, 1.7MB(`docs/images/v5/demo.gif`) |
 | #64-D3 | README 링크 검사는 저장소 밖 일회용 검사(Python 표준 라이브러리)로 하고 결과를 #64에 기록. 저장소에 검사 스크립트를 두지 않음 |
 | #64-D4 | README 설치 안내의 Gatekeeper 문구는 위 "Gatekeeper 결과"가 채워지면 실제 문구로 |
 | #64-D5 | 아래 마일스톤 표 M8 완료 조건에 "`tests/test_jazz.sh`·`README.md`의 `v4.0..v5.0` 변경도 #47(`d3f15b3`)분"을 덧붙임(설명 보강, 판정은 기존 문구 기준) |
