@@ -73,9 +73,9 @@ const DAY_LABEL: Record<string, string> = { M: '월', T: '화', W: '수', R: '�
 
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), summary, [href], [tabindex]:not([tabindex="-1"])'
 
-/** Tab 가둠 대상: 숨긴 탭 안(hidden → offsetParent 없음)과 tabindex -1(고르지 않은 탭·라디오)은 뺌 */
+/** Tab 가둠 대상: 숨긴 탭 안(hidden → offsetParent 없음), tabindex -1(고르지 않은 탭·라디오), 잠긴 fieldset 안 등 :disabled는 뺌 */
 function focusables(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null)
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null && !el.matches(':disabled'))
 }
 
 export function SettingsPanel(p: SettingsPanelProps) {
@@ -102,10 +102,14 @@ export function SettingsPanel(p: SettingsPanelProps) {
   useEffect(() => {
     if (!open) return
     const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.isComposing) return
       if (e.key === 'Escape') {
         e.preventDefault()
         onClose()
-      } else if (e.metaKey && !e.altKey && !e.ctrlKey && e.key.toLowerCase() === 's') {
+      } else if (e.key === 'Tab') {
+        // Tab 가둠도 창 전체에서: 누른 버튼이 사라져 포커스가 body로 빠져도 패널 안으로 돌아오게
+        trapTab(e)
+      } else if (e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 's') {
         e.preventDefault()
         if (saveRef.current.canStore) saveRef.current.save()
       }
@@ -114,12 +118,15 @@ export function SettingsPanel(p: SettingsPanelProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
-  function onKeyDown(e: KeyboardEvent<HTMLElement>) {
-    if (e.key !== 'Tab' || !panelRef.current) return
+  function trapTab(e: globalThis.KeyboardEvent) {
+    if (!panelRef.current) return
     const items = focusables(panelRef.current)
     const first = items[0]
     const last = items[items.length - 1]
-    if (!first || !last) return
+    if (!first || !last) {
+      e.preventDefault()
+      return
+    }
     const active = document.activeElement as HTMLElement | null
     const inside = active !== null && items.includes(active)
     if (e.shiftKey && (active === first || !inside)) {
@@ -146,7 +153,7 @@ export function SettingsPanel(p: SettingsPanelProps) {
   return (
     <>
       {p.open && <div className="scrim" aria-hidden="true" onClick={p.onClose} />}
-      <aside ref={panelRef} className="settings-panel" role="dialog" aria-modal="true" aria-label="Settings · 설정" hidden={!p.open} onKeyDown={onKeyDown}>
+      <aside ref={panelRef} className="settings-panel" role="dialog" aria-modal="true" aria-label="Settings · 설정" hidden={!p.open}>
         <header className="panel-head">
           <div>
             <span className="panel-eyebrow" aria-hidden="true">
@@ -182,7 +189,7 @@ export function SettingsPanel(p: SettingsPanelProps) {
 
         <div className="panel-body">
           <section role="tabpanel" id="settings-panel-alarms" aria-labelledby="settings-tab-alarms" hidden={tab !== 'alarms'}>
-            {draft ? <AlarmsTab {...p} draft={draft} closeRef={closeRef} /> : <p className="panel-note">설정을 불러오면 알람 목록이 보입니다.</p>}
+            {draft ? <AlarmsTab {...p} draft={draft} closeRef={closeRef} tabRef={() => tabRefs.current.alarms} /> : <p className="panel-note">설정을 불러오면 알람 목록이 보입니다.</p>}
           </section>
           <section role="tabpanel" id="settings-panel-app" aria-labelledby="settings-tab-app" hidden={tab !== 'app'}>
             <AppTab {...p} />
@@ -227,7 +234,7 @@ export function SettingsPanel(p: SettingsPanelProps) {
 
 // ───────── 알람 탭 (S1·S2) ─────────
 
-function AlarmsTab(p: SettingsPanelProps & { draft: Draft; closeRef: RefObject<HTMLButtonElement | null> }) {
+function AlarmsTab(p: SettingsPanelProps & { draft: Draft; closeRef: RefObject<HTMLButtonElement | null>; tabRef: () => HTMLButtonElement | null }) {
   const { draft, writes, busy, canSave } = p
   const conflicts = wakeConflicts(draft.alarms)
   const savedNotApplied = !p.dirty && p.cfg?.dirty === true
@@ -252,7 +259,16 @@ function AlarmsTab(p: SettingsPanelProps & { draft: Draft; closeRef: RefObject<H
                 지금 적용
               </button>
               {p.dirty && (
-                <button type="button" className="btn outline small" aria-label="변경 되돌리기" disabled={busy} onClick={p.revert}>
+                <button
+                  type="button"
+                  className="btn outline small"
+                  aria-label="변경 되돌리기"
+                  disabled={busy}
+                  onClick={() => {
+                    p.revert()
+                    p.tabRef()?.focus() // 알림 카드가 사라져도 포커스가 패널 안에 남게
+                  }}
+                >
                   되돌리기
                 </button>
               )}
@@ -322,10 +338,24 @@ function AlarmsTab(p: SettingsPanelProps & { draft: Draft; closeRef: RefObject<H
                   value={vol.slider}
                   style={{ '--fill': `${vol.isDefault || vol.invalid ? 0 : vol.slider}%` } as CSSProperties}
                   onChange={(e) => p.update(a.key, { volume: e.target.value })}
+                  // 기본(비어 있음)·잘못된 값일 때는 손잡이가 50에 있어 50을 눌러도 change가 없음 → 놓을 때 그 값으로 정함
+                  onPointerUp={(e) => {
+                    if (vol.isDefault || vol.invalid) p.update(a.key, { volume: e.currentTarget.value })
+                  }}
                 />
                 <span className={vol.invalid ? 'vol-num error-text' : 'vol-num'}>{vol.label}</span>
                 {!vol.isDefault && (
-                  <button type="button" className="text-btn" aria-label={`알람 ${n} 볼륨 기본으로`} title="볼륨을 바꾸지 않음" onClick={() => p.update(a.key, { volume: '' })}>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    aria-label={`알람 ${n} 볼륨 기본으로`}
+                    title="볼륨을 바꾸지 않음"
+                    onClick={(e) => {
+                      const slider = e.currentTarget.parentElement?.querySelector<HTMLInputElement>('input.volume')
+                      p.update(a.key, { volume: '' })
+                      slider?.focus() // 이 버튼이 사라져도 포커스가 패널 안에 남게
+                    }}
+                  >
                     기본
                   </button>
                 )}
@@ -444,88 +474,98 @@ const MODE_VIEW: Record<AppStateView['mode'], { title: string; pill: string; on:
 }
 
 function StatusTab(p: SettingsPanelProps) {
-  const wakeAlarm = p.draft?.alarms.find((a) => a.enabled && a.wake)
-  const pendingAt = p.cfg?.pmset_pending && wakeAlarm && p.draft ? wakeAt(wakeAlarm.start, p.draft.wake_lead_min) : null
+  // pmset_pending은 "마지막으로 적용한 설정"과 pmset 기록의 차이. 초안과 따로 알리고, 예상 시각은 초안이 유효할 때만
+  const d = p.draft
+  const wakeAlarms = d?.alarms.filter((a) => a.enabled && a.wake) ?? []
+  const lead = d ? Number(d.wake_lead_min.trim()) : NaN
+  const leadOk = d !== undefined && /^\d{1,2}$/.test(d.wake_lead_min.trim()) && lead >= 0 && lead <= 60
+  const changed = p.dirty || p.cfg?.dirty === true || p.cfg?.pmset_pending === true
+  const draftWake = changed && d && wakeAlarms.length === 1 && wakeAlarms[0] && leadOk ? wakeAt(wakeAlarms[0].start, d.wake_lead_min) : null
   const broken = new Set(p.cfg?.launchd_broken ?? [])
   const mode = p.app ? MODE_VIEW[p.app.mode] : undefined
   const modeDesc =
     p.app?.mode === 'sandbox' ? '가짜 명령(fakebin)과 .dev-home만 써요. 실제 알람에는 영향이 없어요.' : p.app?.mode === 'live' ? '적용하면 이 Mac의 실제 예약이 바뀌어요.' : p.writes.reason
   return (
-    <ResultView load={p.status}>
-      {(s) => {
-        const pm = parsePmset(s.pmset)
-        const agents = parseAgents(s.agent)
-        return (
-          <>
-            <SectionLabel en="MAC WAKE" ko="Mac 깨우기 · pmset" />
-            <div className="info-card">
-              <div>
-                <strong>{pm.state === 'none' ? '예약 없음' : '반복 깨우기 있음'}</strong>
-                {pm.line && <p className="panel-desc">{pm.line}</p>}
-                {pendingAt && <p className="panel-desc">적용하면 {pendingAt}에 Mac을 깨우도록 등록돼요.</p>}
-              </div>
-              <Pill on={pm.state === 'set'}>{pm.state === 'set' ? 'ON' : 'NONE'}</Pill>
-            </div>
-            <details className="raw">
-              <summary>원문 보기</summary>
-              <pre>{s.pmset}</pre>
-            </details>
-
-            <SectionLabel en="LAUNCHD" ko="실제 예약" aside={`${agents.length}개`} />
-            {agents.length === 0 ? (
-              <p className="panel-note">등록된 예약 없음</p>
-            ) : (
-              <ul className="agent-rows">
-                {agents.map((r) => {
-                  const nm = plistName(r.label)
-                  const isBroken = broken.has(r.label)
-                  return (
-                    <li key={r.label} title={r.schedule}>
-                      <span className="doc-icon" aria-hidden="true">
-                        PL
-                      </span>
-                      <span className="plist">
-                        {nm.base}
-                        <span className="ext">{nm.ext}</span>
-                      </span>
-                      <span className="spacer" />
-                      <Pill on={!isBroken} title={isBroken ? '롤백 재등록까지 실패한 예약' : 'launchd에 등록된 예약'}>
-                        {isBroken ? 'BROKEN' : 'REGISTERED'}
-                      </Pill>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-            <details className="raw">
-              <summary>원문 보기</summary>
-              <pre>{s.agent}</pre>
-            </details>
-            <details className="raw">
-              <summary>최근 로그</summary>
-              <pre>{s.log || '(로그 없음)'}</pre>
-            </details>
-
-            <SectionLabel en="ENVIRONMENT" ko="실행 환경" />
-            {mode && (
+    <>
+      <ResultView load={p.status}>
+        {(s) => {
+          const pm = parsePmset(s.pmset)
+          // 롤백 재등록까지 실패한 라벨은 plist 목록에 없어도 BROKEN 행으로 보여 줌
+          const parsed = parseAgents(s.agent)
+          const agents = [...parsed, ...[...broken].filter((l) => !parsed.some((r) => r.label === l)).map((label) => ({ label, schedule: '' }))]
+          return (
+            <>
+              <SectionLabel en="MAC WAKE" ko="Mac 깨우기 · pmset" />
               <div className="info-card">
                 <div>
-                  <strong>{mode.title}</strong>
-                  {modeDesc && <p className="panel-desc">{modeDesc}</p>}
+                  <strong>{pm.state === 'none' ? '예약 없음' : '반복 깨우기 있음'}</strong>
+                  {pm.line && <p className="panel-desc">{pm.line}</p>}
+                  {p.cfg?.pmset_pending && <p className="panel-desc">적용한 깨우기 설정이 아직 pmset에 반영되지 않았어요.</p>}
+                  {draftWake && <p className="panel-desc">지금 설정으로 적용하면 {draftWake}에 Mac을 깨우도록 등록돼요.</p>}
                 </div>
-                <Pill on={mode.on}>{mode.pill}</Pill>
+                <Pill on={pm.state === 'set'}>{pm.state === 'set' ? 'ON' : 'NONE'}</Pill>
               </div>
-            )}
-            <div className="env-foot">
-              {p.version && <span className="version">v{p.version}</span>}
-              <button type="button" className="btn outline small" onClick={p.refresh} disabled={!p.ready || p.busy}>
-                새로고침
-              </button>
-            </div>
-            <p className="license">글꼴: Noto Sans KR · Outfit · Cormorant Garamond · Michroma (SIL Open Font License 1.1)</p>
-          </>
-        )
-      }}
-    </ResultView>
+              <details className="raw">
+                <summary>원문 보기</summary>
+                <pre>{s.pmset}</pre>
+              </details>
+
+              <SectionLabel en="LAUNCHD" ko="실제 예약" aside={`${agents.length}개`} />
+              {agents.length === 0 ? (
+                <p className="panel-note">등록된 예약 없음</p>
+              ) : (
+                <ul className="agent-rows">
+                  {agents.map((r) => {
+                    const nm = plistName(r.label)
+                    const isBroken = broken.has(r.label)
+                    return (
+                      <li key={r.label} title={r.schedule}>
+                        <span className="doc-icon" aria-hidden="true">
+                          PL
+                        </span>
+                        <span className="plist">
+                          {nm.base}
+                          <span className="ext">{nm.ext}</span>
+                        </span>
+                        <span className="spacer" />
+                        <Pill on={!isBroken} title={isBroken ? '롤백 재등록까지 실패한 예약' : 'launchd에 등록된 예약'}>
+                          {isBroken ? 'BROKEN' : 'REGISTERED'}
+                        </Pill>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+              <details className="raw">
+                <summary>원문 보기</summary>
+                <pre>{s.agent}</pre>
+              </details>
+              <details className="raw">
+                <summary>최근 로그</summary>
+                <pre>{s.log || '(로그 없음)'}</pre>
+              </details>
+            </>
+          )
+        }}
+      </ResultView>
+      {/* 실행 환경·버전·새로고침은 상태 조회가 실패해도 보이게(새로고침으로 다시 시도) */}
+      <SectionLabel en="ENVIRONMENT" ko="실행 환경" />
+      {mode && (
+        <div className="info-card">
+          <div>
+            <strong>{mode.title}</strong>
+            {modeDesc && <p className="panel-desc">{modeDesc}</p>}
+          </div>
+          <Pill on={mode.on}>{mode.pill}</Pill>
+        </div>
+      )}
+      <div className="env-foot">
+        {p.version && <span className="version">v{p.version}</span>}
+        <button type="button" className="btn outline small" onClick={p.refresh} disabled={!p.ready || p.busy}>
+          새로고침
+        </button>
+      </div>
+      <p className="license">글꼴: Noto Sans KR · Outfit · Cormorant Garamond · Michroma (SIL Open Font License 1.1)</p>
+    </>
   )
 }

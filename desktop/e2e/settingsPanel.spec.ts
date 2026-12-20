@@ -39,10 +39,14 @@ test('10. 설정 패널: 탭 화살표·Tab 가둠·⌘S 저장', async ({ tempA
     await expect(appTab).toHaveAttribute('aria-selected', 'true')
 
     // Tab 가둠: 앞뒤로 여러 번 눌러도 포커스가 패널 밖으로 나가지 않음(숨긴 탭 안 요소는 건너뜀)
+    const seen = new Set<string>()
     for (let i = 0; i < 14; i++) {
       await win.keyboard.press('Tab')
       expect(await focusInDialog(win)).toBe(true)
+      seen.add(await win.evaluate<string>("(document.activeElement?.getAttribute('aria-label') ?? '') + '|' + (document.activeElement?.textContent ?? '')"))
     }
+    // 한 버튼에 갇히지 않고 여러 요소를 돌아야 함(앱 설정 탭: 닫기·탭·화면 모드·스위치 3개·바닥 버튼)
+    expect(seen.size).toBeGreaterThanOrEqual(6)
     for (let i = 0; i < 14; i++) {
       await win.keyboard.press('Shift+Tab')
       expect(await focusInDialog(win)).toBe(true)
@@ -56,6 +60,11 @@ test('10. 설정 패널: 탭 화살표·Tab 가둠·⌘S 저장', async ({ tempA
     await d.getByRole('tab', { name: '알람' }).click()
     const lead = d.getByLabel('미리 깨우기(분)', { exact: true })
     const leadBefore = await lead.inputValue()
+    // 되돌리기: 알림 카드가 사라져도 포커스는 패널 안
+    await d.getByRole('button', { name: '미리 깨우기(분) 1 늘리기' }).click()
+    await d.getByRole('button', { name: '변경 되돌리기' }).click()
+    await expect(lead).toHaveValue(leadBefore)
+    expect(await focusInDialog(win)).toBe(true)
     await d.getByRole('button', { name: '미리 깨우기(분) 1 늘리기' }).click()
     await expect(lead).not.toHaveValue(leadBefore)
     await expect(d.getByText('저장하지 않은 변경이 있어요')).toBeVisible()
