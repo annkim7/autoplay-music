@@ -50,7 +50,7 @@
 1. 먼저 아래 [설치 (macOS)](#설치-macos)대로 `~/scripts`에 받아 둡니다. 앱은 이 폴더(지금 launchd 예약이 가리키는 `jazz.sh`의 폴더, 예약이 없으면 `~/scripts`)에 연결하고, 파일을 설치하거나 복사하지 않습니다. `jazz_settings.py`·`jazz.sh`가 없으면 설정 서버를 띄우지 않고 그 사실을 알려 줍니다. 예약이 여러 폴더를 가리키는 "섞인 상태"면 적용할 수 없게 읽기 전용으로 엽니다(안전 규칙 S16).
 2. [Releases](https://github.com/annkim7/autoplay-music/releases)에서 `Autoplay-Jazz-<버전>-arm64.dmg`를 받아 열고, **Autoplay Jazz**를 응용 프로그램 폴더로 끌어 넣습니다.
 3. **Apple Silicon(M1 이후) Mac 전용**입니다. Python은 들어 있지 않고 시스템 `/usr/bin/python3`를 씁니다.
-4. **ad-hoc 서명**(Apple 공증 없음)이라 같은 Mac에서 쓰는 데모용입니다. 처음 열 때 Gatekeeper 경고가 뜨면 시스템 설정 › 개인정보 보호 및 보안에서 "그래도 열기"를 누릅니다. *(이 문구는 아직 실제 v5.0 dmg로 확인 전입니다. 확인되면 고칩니다, #64-D4)*
+4. **ad-hoc 서명**(Apple 공증 없음)이라 같은 Mac에서 쓰는 데모용입니다. 처음 열면 "'Autoplay Jazz'을(를) 열지 않음" 경고가 뜨고 버튼은 **완료**뿐입니다. 완료를 누른 뒤 **시스템 설정 › 개인정보 보호 및 보안** 맨 아래 "Mac을 보호하기 위해 'Autoplay Jazz'을(를) 차단했습니다." 옆의 **그래도 열기**를 누르고, 한 번 더 뜨는 확인 창에서 **그래도 열기**를 누릅니다. (macOS 27.3, v5.0 dmg로 확인)
 
 **안전 설계** (자세히: [05 문서](docs/05-v5-electron.md#v5에서-구조로-막은-것), [안전 규칙](docs/desktop/safety-rules.md))
 - 세 가지 모드: `sandbox`(개발·테스트, 가짜 홈과 가짜 `launchctl`·`pmset`·`osascript`), `live-readonly`(저장·적용·재생·정지를 막음), `live`(패키징된 앱에서만)
