@@ -58,6 +58,20 @@ test('10. 설정 패널: 탭 화살표·Tab 가둠·⌘S 저장', async ({ tempA
 
     // ⌘S: 패널이 열려 있으면 저장(초안)
     await d.getByRole('tab', { name: '알람' }).click()
+
+    // 볼륨: "기본"으로 비우면 흐린 슬라이더, 가운데를 누르면 50으로 정해짐 → 되돌리기
+    const vol = d.getByLabel('알람 1 볼륨', { exact: true })
+    await d.getByRole('button', { name: '알람 1 볼륨 기본으로' }).click()
+    await expect(vol).toHaveClass(/muted/)
+    await expect(vol).toBeFocused()
+    await expect(d.locator('.alarm-card').first().locator('.vol-num')).toHaveText('기본')
+    await vol.click()
+    await expect(d.locator('.alarm-card').first().locator('.vol-num')).toHaveText('50')
+    await expect(vol).not.toHaveClass(/muted/)
+    await expect(d.getByText('저장하지 않은 변경이 있어요')).toBeVisible()
+    await d.getByRole('button', { name: '변경 되돌리기' }).click()
+    await expect(d.getByText('저장하지 않은 변경이 있어요')).toHaveCount(0)
+
     const lead = d.getByLabel('미리 깨우기(분)', { exact: true })
     const leadBefore = await lead.inputValue()
     // 되돌리기: 알림 카드가 사라져도 포커스는 패널 안

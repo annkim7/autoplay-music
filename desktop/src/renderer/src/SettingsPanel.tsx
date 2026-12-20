@@ -340,7 +340,7 @@ function AlarmsTab(p: SettingsPanelProps & { draft: Draft; closeRef: RefObject<H
                   onChange={(e) => p.update(a.key, { volume: e.target.value })}
                   // 기본(비어 있음)·잘못된 값일 때는 손잡이가 50에 있어 50을 눌러도 change가 없음 → 놓을 때 그 값으로 정함
                   onPointerUp={(e) => {
-                    if (vol.isDefault || vol.invalid) p.update(a.key, { volume: e.currentTarget.value })
+                    if ((vol.isDefault || vol.invalid) && !p.locked && !e.currentTarget.matches(':disabled')) p.update(a.key, { volume: e.currentTarget.value })
                   }}
                 />
                 <span className={vol.invalid ? 'vol-num error-text' : 'vol-num'}>{vol.label}</span>
