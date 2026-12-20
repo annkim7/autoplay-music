@@ -107,7 +107,7 @@ describe('electron-builder 설정 › dmg (M7, #62)', () => {
     // getCacheDirectory는 루트가 있는(절대) 경로만 받음. 상대경로면 ~/Library/Caches로 감
     expect(s).toContain('ELECTRON_BUILDER_CACHE="$(pwd)/.builder-cache"')
     expect(scripts['package']).toContain('--mac dir --arm64 --publish never')
-    expect(pkg.version).toBe('5.0.0')
+    expect(pkg.version).toBe('5.1.0')
   })
 })
 

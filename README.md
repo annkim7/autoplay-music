@@ -38,7 +38,7 @@
 <p align="center"><img src="docs/images/v5/demo.gif" width="720" alt="시작 시각을 5분 늦추고 적용하는 데모"></p>
 <p align="center"><sub>데모(10초): 시작 시각 +5분 → 적용 → 적용 결과(예약 등록)와 "적용됨" 표시. sandbox라 실제 예약은 바뀌지 않습니다.</sub></p>
 
-> 화면은 `main` 기준입니다. 이 디자인([#65](https://github.com/annkim7/autoplay-music/issues/65)·[#67](https://github.com/annkim7/autoplay-music/issues/67))은 v5.0 릴리스 뒤에 들어가서, [v5.0 dmg](https://github.com/annkim7/autoplay-music/releases/tag/v5.0)는 이전 화면입니다.
+> 화면은 `main` 기준입니다. 이 디자인([#65](https://github.com/annkim7/autoplay-music/issues/65)·[#67](https://github.com/annkim7/autoplay-music/issues/67))은 [v5.1](https://github.com/annkim7/autoplay-music/releases/tag/v5.1)부터 들어 있고, [v5.0 dmg](https://github.com/annkim7/autoplay-music/releases/tag/v5.0)는 이전 화면입니다.
 
 **할 수 있는 일**
 - **알람 편집:** 포스터 화면에서 시각·요일·검색어를 바꾸고, 오른쪽 설정 패널에서 볼륨·Mac 깨우기·켜고 끄기를 정합니다. 화면에는 초안과 적용된 설정이 구분되어 보입니다.
@@ -205,7 +205,7 @@ python3 -m venv .venv                          # Homebrew Python 3.13에서 확�
 | [`tests/`](tests/) | `test_jazz.sh`(jazz.sh 시나리오), `test_settings.py`(설정 서버 단위·통합), `test_app.py`(앱 진입점, pywebview 없이 가짜 창으로), `fakebin/`(가짜 `osascript`·`date`·`sleep`·`caffeinate`) |
 | [`desktop/`](desktop/) | v5 Electron 앱 Autoplay Jazz: `src/`(main·preload·renderer), `python/sidecar.py`(기존 `jazz_settings.py`를 감싸는 사이드카), 테스트·E2E·패키징 설정. 자세히: [desktop/README.md](desktop/README.md) |
 | [`docs/`](docs/) | 단계별 기록(`01`~`05`), [ADR](docs/adr/README.md), [데스크톱 앱 결정·안전 규칙](docs/desktop/), [아키텍처](docs/architecture.md), [AI 협업](docs/ai-collaboration.md), [검수 원문](docs/review/), [로그 근거](docs/evidence/log-excerpts.md), 스크린샷(`images/`) |
-| [`release-notes/`](release-notes/) | 버전별 릴리스 노트 `v0.1.md` ~ `v5.0.md`, 그리고 태그·GitHub 릴리스를 만드는 `create-releases.sh`(관리자용, `gh` 로그인 필요, 원본 레포 대상) |
+| [`release-notes/`](release-notes/) | 버전별 릴리스 노트 `v0.1.md` ~ `v5.1.md`, 그리고 태그·GitHub 릴리스를 만드는 `create-releases.sh`(관리자용, `gh` 로그인 필요, 원본 레포 대상) |
 | [`.github/workflows/test.yml`](.github/workflows/test.yml) | push·PR마다 Ubuntu와 macOS에서 테스트와 문법 검사 실행 |
 | [`.github/workflows/desktop.yml`](.github/workflows/desktop.yml) | v5 앱의 typecheck·lint·Vitest·사이드카 테스트·빌드, 안전 검사(기존 파일 무변경 등), `main` push에서 E2E |
 
@@ -276,7 +276,7 @@ bash -n jazz.sh && python3 -m py_compile jazz_settings.py jazz_app.py && bash -n
 | **v5.0 Electron 앱** | pywebview 창은 Dock에 Python 아이콘·터미널 창. 12/4 사고: 확인 창은 자동화보다 늦음 | Electron + 사이드카, 3모드·import 전 안전장치·자동 백업, 메뉴 막대, dmg | [05-v5-electron](docs/05-v5-electron.md) · [#27](https://github.com/annkim7/autoplay-music/issues/27) (M0~M8) |
 | **최종 디자인** | 앱 화면을 디자인 시안(포스터·설정 패널)으로 | 화면을 바꾸고 화면 모드·⌘S 저장을 더함. 안전 장치는 그대로 | [#65](https://github.com/annkim7/autoplay-music/issues/65) [#67](https://github.com/annkim7/autoplay-music/issues/67) |
 
-버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` → `v3.1` → `v3.2` → `v4.0` → `v5.0` (노트 원문: [release-notes/](release-notes/))
+버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` → `v3.1` → `v3.2` → `v4.0` → `v5.0` → `v5.1` (노트 원문: [release-notes/](release-notes/))
 
 ## 기술적으로 흥미로웠던 문제
 

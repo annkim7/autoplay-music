@@ -1,7 +1,7 @@
 {
   "name": "autoplay-jazz-desktop",
   "productName": "Autoplay Jazz",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "private": true,
   "description": "Autoplay Jazz 데스크톱 앱 (Electron + React). 기존 jazz_settings.py를 사이드카로 감쌉니다.",
   "main": "./out/main/index.js",
