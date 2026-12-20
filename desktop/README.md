@@ -1,6 +1,6 @@
 # Autoplay Jazz 데스크톱 앱 (`desktop/`)
 
-Electron + React(TypeScript) 앱입니다. 기존 `jazz_settings.py`를 고치지 않고 사이드카로 감싸는 구조이며, 설계는 [ADR 목록](../docs/adr/README.md)과 [안전 규칙](../docs/desktop/safety-rules.md)에 있습니다. 지금은 **M4(편집·적용)** 단계입니다. 창에서 알람을 편집하고 저장(초안)·저장하고 적용·재생 테스트·정지를 할 수 있습니다. 적용 확인(복사본 409·사라지는 예약)과 자동 백업은 main이 맡습니다(아래 "편집·적용 (M4)").
+Electron + React(TypeScript) 앱입니다. 기존 `jazz_settings.py`를 고치지 않고 사이드카로 감싸는 구조이며, 설계는 [ADR 목록](../docs/adr/README.md)과 [안전 규칙](../docs/desktop/safety-rules.md)에 있습니다. 지금은 **M4(편집·적용)** 단계입니다. 창에서 알람을 편집하고 저장(초안)·적용·재생 테스트·정지를 할 수 있습니다. 적용 확인(복사본 409·사라지는 예약)과 자동 백업은 main이 맡습니다(아래 "편집·적용 (M4)").
 
 ## 실행
 
@@ -330,7 +330,7 @@ main WriteFlow (writeFlow.ts)
 | `src/main/appState.ts` | `writes`(쓰기 버튼과 꺼진 이유), `pendingPost`(진행 중 POST·시작 시각·시작 뒤 마지막 ping), `lastBackup` |
 | `src/main/health.ts` | `onResult` 콜백(ping 결과를 앱 상태로) |
 | `src/shared/schema.ts` | 쓰기 payload 검증 `parseSettingsInput`·`parseAlarmInput`(모양·타입만. 시간·요일·볼륨 등 의미 검증은 서버 `validate()` 한 벌), 오류 종류 `cancelled`·`backup-failed`·`busy` |
-| `src/renderer/src/draft.ts`·`App.tsx` | 편집 폼(추가·삭제·요일·깨우기 등), 저장(초안)·저장하고 적용·행별 재생 테스트·재생 정지·변경 되돌리기. "초안: …"과 "적용됨/적용 안 됨: …"을 따로 표시. 쓰기 버튼은 `writes`에 따라 끄고 이유 표시 |
+| `src/renderer/src/draft.ts`·`App.tsx` | 편집 폼(추가·삭제·요일·깨우기 등), 저장(초안)·적용·행별 재생 테스트·재생 정지·변경 되돌리기. "초안: …"과 "적용됨/적용 안 됨: …"을 따로 표시. 쓰기 버튼은 `writes`에 따라 끄고 이유 표시 |
 
 ### 안전장치
 
@@ -479,11 +479,33 @@ DockController (dock.ts) · AppSettingsStore (appSettings.ts) · loginItem.ts
 ### 수동 확인 (남경 님 화면, sandbox)
 
 1. `python3 dev/prepare_dev_home.py` 후 앱 실행 → 메뉴 막대에 음표(라이트/다크 둘 다), 메뉴에 "다음 알람: 불러오는 중" → 잠시 뒤 "적용된 알람 없음"(sandbox는 적용 전).
-2. 설정 창에서 저장하고 적용 → 메뉴가 "다음 알람: … (적용됨)"으로 바뀜. 폼만 고치고 저장하면 "⚠ 미적용 변경 있음".
+2. 설정 창에서 적용 → 메뉴가 "다음 알람: … (적용됨)"으로 바뀜. 폼만 고치고 저장하면 "⚠ 미적용 변경 있음".
 3. 앱 설정의 "메뉴 막대에 시각 표시"를 켜면 음표 옆에 "08:00", 끄면 사라짐.
 4. 창을 닫으면 Dock 아이콘이 사라지고 메뉴의 "설정 열기"로 다시 열면 Dock이 돌아옴. "종료"는 기존 확인 흐름.
 5. 적용 중(확인 대화상자가 떠 있을 때) 정지를 누르면 "⏳ 적용이 끝나면 실행됩니다" → 대화상자를 닫은 뒤 실행되고 "✓ HH:MM 정지 실행됨", 설정 창 "최근 로그"에 `stop [...]` 줄. 증거는 `.dev-home/scripts/jazz.log`(탭 기록이 없으면 `jazz.sh`가 osascript를 부르지 않아 `calls.log`에는 남지 않음).
 6. "창 없이 시작"을 켜고 다시 실행 → 창 없이 메뉴 막대만.
+
+## 포스터 화면 (#65, 최종 디자인 P8·P10)
+
+설정 창은 1440×900 한 장짜리 포스터입니다. 알람 하나를 크게 보여 주고, 아래 24시간 타임라인으로 다른 알람을 고릅니다. 결정은 [결정 기록 "#65 결정"](../docs/desktop/decisions.md).
+
+| 디자인 요소 | 데이터·동작 |
+|---|---|
+| 제목 | 선택한 알람의 이름(눌러서 바로 고침) |
+| start / end 큰 숫자 + ± | ± 한 번에 5분, 24시간을 넘으면 돎. 숫자를 누르면 직접 입력. end가 비면 "—"와 +(시작 + 30분) |
+| ONE HOUR OF JAZZ | 끝 − 시작(자정을 넘기면 다음 날), 끝이 없으면 `JAZZ UNTIL STOPPED` |
+| wake / THE MAC WAKES AT | 깨우기가 켜졌을 때만, 시작 − 미리 깨우기(분) |
+| NOW · NEXT IN | 지금 시각 · 메뉴 막대와 같은 "적용된 예약" 기준 남은 시간 |
+| 요일·검색어 | `days`·`query` |
+| 지금 재생해 보기 / 적용 | 재생 테스트 / 예전 "저장하고 적용"(같은 확인 대화상자·자동 백업) |
+| 타임라인 | 모든 알람 막대 + 지금 선, 막대를 누르면 그 알람 선택 |
+| SETTINGS · 설정 | 오른쪽 설정 패널: 알람 목록(이름·켜짐·볼륨·깨우기·재생 테스트·삭제), 알람 추가, 변경 되돌리기, 미리 깨우기, 저장(초안), 재생 정지, 앱 설정, 상태, 모드·버전·새로고침 |
+
+- 배너·결과 문구는 포스터 위쪽 가운데, 초안 상태 배지는 적용 버튼 아래에 있습니다.
+- 다크는 macOS 화면 모드를 그대로 따릅니다(`prefers-color-scheme`).
+- 파일: `src/renderer/src/{Stage,Backdrop,SettingsPanel}.tsx`, `src/renderer/src/poster/*`, 계산은 `draft.ts`(테스트 `test/draft.test.ts`).
+- 글꼴: Noto Sans KR · Outfit · Cormorant Garamond · Michroma(`@fontsource/*`, SIL Open Font License 1.1). 빌드할 때 `out/renderer/assets/`로 복사되어 오프라인에서도 보입니다. CSP에 `font-src`가 없어 `data:` 글꼴은 막히므로 `assetsInlineLimit: 0`입니다.
+- 배경 이미지 `src/renderer/src/assets/smoke-{light,dark}.webp`: P8·P10 최종 배경 이미지(2880×1800, 연기·가로줄·필름 질감 포함)를 `cwebp -q 80`으로 변환. CSS로 위치를 옮기거나 질감을 덧그리지 않습니다.
 
 ## E2E (M6, Playwright)
 
@@ -579,4 +601,5 @@ npm run package:dmg      # (M7) 같은 빌드 → dist/Autoplay-Jazz-<버전>-ar
 - **M5:** 남경 님 화면 확인(위 수동 확인), 리뷰 반영
 - **M6:** M6a(Playwright E2E·CI·문서, 위 절)는 구현됨. M6b는 패키징(위 절)과 [실기기 체크리스트](../docs/desktop/m6b-device-checklist.md)
 - **M7:** `.dmg`·앱 아이콘·버전 5.0.0·`release-notes/v5.0.md`·릴리스 스크립트(#62, 위 "패키징"). 남은 것은 실기기 설치 확인과 릴리스(남경 님)
+- **최종 디자인(#65):** 포스터 화면(위 절). 그다음 M8 포트폴리오(#64)
 - 전체 계획은 [결정 기록과 마일스톤](../docs/desktop/decisions.md)

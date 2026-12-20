@@ -105,6 +105,23 @@ describe('S22: renderer 번들', () => {
     expect(refs.filter((r) => !r.startsWith('./assets/'))).toStrictEqual([])
   })
 
+  // #65: CSP에 font-src가 없어 data: 글꼴은 막힘 → 글꼴·이미지는 모두 ./assets/ 파일이어야 함(assetsInlineLimit: 0)
+  it('#65: 빌드된 CSS의 url()은 모두 ./assets/ 파일이고 data: 인라인이 없음, 글꼴 woff2가 들어 있음', () => {
+    const renderer = join(outDir, 'renderer')
+    const css = filesUnder(renderer).filter((f) => f.endsWith('.css'))
+    expect(css.length).toBeGreaterThan(0)
+    const urls = css.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)].map((m) => m[1] ?? ''))
+    expect(urls.filter((u) => u.startsWith('data:')), 'data: 인라인').toStrictEqual([])
+    const fonts = urls.filter((u) => u.endsWith('.woff2'))
+    expect(fonts.length, '글꼴 woff2').toBeGreaterThan(0)
+    expect(fonts.filter((u) => !/^(\.\/|\/)?(assets\/)?[\w.-]+\.woff2$/.test(u)), '글꼴은 같은 폴더(./assets) 파일').toStrictEqual([])
+    for (const name of ['michroma', 'outfit', 'cormorant-garamond', 'noto-sans-kr']) {
+      expect(filesUnder(renderer).some((f) => f.includes(name) && f.endsWith('.woff2')), name).toBe(true)
+    }
+    const js = filesUnder(renderer).filter((f) => f.endsWith('.js'))
+    expect(js.some((f) => /data:image\/webp|data:font/.test(readFileSync(f, 'utf8'))), 'JS 안 data: 이미지·글꼴').toBe(false)
+  })
+
   it('빌드 산출물의 CSP는 ADR-0001 원문 그대로 (개발 서버 완화 CSP가 아님)', () => {
     const html = readFileSync(join(outDir, 'renderer', 'index.html'), 'utf8')
     const unescape = (s: string): string => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&')

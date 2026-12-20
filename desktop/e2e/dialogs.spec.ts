@@ -7,7 +7,7 @@ import type { ElectronApplication } from '@playwright/test'
 import { hasExited } from './helpers/app'
 import { dialogCalls } from './helpers/dialogStub'
 import { expect, test } from './helpers/fixtures'
-import { draftTags, expectSafeDialog, ipcBarrier, openForm, waitDialogs, withApp } from './helpers/scenario'
+import { draftTags, expectSafeDialog, ipcBarrier, nameInput, openForm, waitDialogs, withApp } from './helpers/scenario'
 
 const windowCount = (app: ElectronApplication): Promise<number> =>
   app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length)
@@ -15,7 +15,7 @@ const windowCount = (app: ElectronApplication): Promise<number> =>
 test('4. 대화상자 계약: (win, opts)로 받고 title·buttons·defaultId 0·cancelId 0, 응답대로 동작', async ({ tempApp: tmp }) => {
   await withApp(tmp, { dialogs: [0, 1] }, async (app) => {
     const win = await openForm(app)
-    const name = win.locator('table.editor tbody tr').nth(0).locator('input[type="text"]').first()
+    const name = nameInput(win)
     await name.fill('아침 재즈 E2E')
     await expect(draftTags(win).nth(0)).toHaveText('초안: 저장하지 않은 변경이 있습니다')
     await ipcBarrier(win) // main의 DraftGuard가 dirty를 받은 뒤에 닫기

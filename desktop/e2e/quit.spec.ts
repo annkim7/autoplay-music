@@ -5,7 +5,7 @@
  * - 5b: 신호로 푸는 osascript(관리자 암호 창 대기 흉내, helpers/scenario.ts gateOsascript)로 적용 POST를 붙잡은 상태
  *       → "적용 중" → 기다리기 → 테스트가 풀어 준 뒤 POST가 끝나면 스스로 종료.
  *       고정 시간으로 자게 하면 quit 전에 풀릴 수 있어(레이스), 확인이 끝날 때까지 붙잡아 둡니다.
- * - 5c (#60 실기기 10단계): 폼을 **고친 뒤** 저장하고 적용 → 붙잡힌 동안 종료 → 첫 창이 "적용 중"(미저장 초안 창 없음),
+ * - 5c (#60 실기기 10단계): 폼을 **고친 뒤** 적용(예전 "저장하고 적용") → 붙잡힌 동안 종료 → 첫 창이 "적용 중"(미저장 초안 창 없음),
  *       초안 배지는 "처리 중". 기다리기 → 풀어 주면 스스로 종료
  * - 5d (#60): 처리 중에는 편집 입력이 잠기고, 끝나면 다시 풀림
  */
@@ -15,14 +15,19 @@ import { hasExited, readCalls, waitForExit } from './helpers/app'
 import { dialogCalls, expectNoUnexpectedDialogs } from './helpers/dialogStub'
 import { expect, test } from './helpers/fixtures'
 import {
+  applyButton,
+  closeSettings,
   draftTags,
   expectSafeDialog,
   gateOsascript,
   ipcBarrier,
   listBackups,
+  nameInput,
   openForm,
+  openSettings,
   outcome,
   releaseOsascript,
+  revertDraft,
   SLOW_MARK,
   stateDir,
   waitDialogs,
@@ -32,7 +37,7 @@ import {
 test('5a. 종료: 미저장 초안이면 확인, 취소하면 종료하지 않음', async ({ tempApp: tmp }) => {
   await withApp(tmp, { dialogs: [0] }, async (app) => {
     const win = await openForm(app)
-    await win.locator('table.editor tbody tr').nth(0).locator('input[type="text"]').first().fill('아침 재즈 E2E')
+    await nameInput(win).fill('아침 재즈 E2E')
     await expect(draftTags(win).nth(0)).toHaveText('초안: 저장하지 않은 변경이 있습니다')
     await ipcBarrier(win)
 
@@ -42,10 +47,10 @@ test('5a. 종료: 미저장 초안이면 확인, 취소하면 종료하지 않�
     expect(calls[0]?.response).toBe(0)
     // 종료 취소: 앱·창·사이드카 그대로(적용 버튼이 계속 켜져 있음 = 사이드카 ready)
     expect(hasExited(app)).toBe(false)
-    await expect(win.getByRole('button', { name: '저장하고 적용' })).toBeEnabled()
+    await expect(applyButton(win)).toBeEnabled()
 
     // 정리: 초안을 되돌린 뒤 정상 종료(withApp → closeApp)
-    await win.getByRole('button', { name: '변경 되돌리기' }).click()
+    await revertDraft(win)
     await expect(draftTags(win).nth(0)).toHaveText('초안: 저장된 설정과 같습니다')
     await ipcBarrier(win)
   })
@@ -57,7 +62,7 @@ test('5b. 종료: 적용 POST가 osascript에서 대기 중이면 "적용 중" �
   await withApp(tmp, { dialogs: [0] }, async (app) => {
     try {
       const win = await openForm(app)
-      await win.getByRole('button', { name: '저장하고 적용' }).click()
+      await applyButton(win).click()
       // POST가 가짜 osascript(관리자 권한 pmset)에서 붙잡혀 있음(풀어 줄 때까지 그대로)
       await expect.poll(() => readCalls(tmp).includes(SLOW_MARK), { timeout: 45_000 }).toBe(true)
 
@@ -95,11 +100,11 @@ test('5c. 종료: 고친 초안을 저장하고 적용하는 중이면 첫 확�
   await withApp(tmp, { dialogs: [0] }, async (app) => {
     try {
       const win = await openForm(app)
-      await win.locator('table.editor tbody tr').nth(0).locator('input[type="text"]').first().fill('아침 재즈 E2E')
+      await nameInput(win).fill('아침 재즈 E2E')
       await expect(draftTags(win).nth(0)).toHaveText('초안: 저장하지 않은 변경이 있습니다')
       await ipcBarrier(win)
 
-      await win.getByRole('button', { name: '저장하고 적용' }).click()
+      await applyButton(win).click()
       await expect.poll(() => readCalls(tmp).includes(SLOW_MARK), { timeout: 45_000 }).toBe(true)
       // 처리 중: 초안 배지는 "처리 중"(미저장 경고 아님), main에 보낸 미저장 신호(false)까지 처리됨
       await expect(draftTags(win).nth(0)).toHaveText('초안: 저장·적용 처리 중…')
@@ -141,29 +146,36 @@ test('5d. 처리 중에는 편집 입력이 잠기고, 끝나면 다시 풀림',
     try {
       const win = await openForm(app)
       // fieldset 자체는 Playwright의 enabled/disabled 판단 대상이 아니므로 속성으로 봅니다(자식 입력은 toBeDisabled로)
+      // #65: 포스터(fieldset.editor-fields)와 설정 패널(fieldset.panel-fields) 둘 다 잠겨야 함
       const fields = win.locator('fieldset.editor-fields')
-      const nameInput = win.locator('table.editor tbody tr').nth(0).locator('input[type="text"]').first()
+      const panelFields = win.locator('fieldset.panel-fields')
+      const name = nameInput(win)
       const lead = win.locator('label.lead input')
       await expect(fields).not.toHaveAttribute('disabled')
-      await nameInput.fill('아침 재즈 E2E')
+      await expect(panelFields).not.toHaveAttribute('disabled')
+      await name.fill('아침 재즈 E2E')
       await expect(draftTags(win).nth(0)).toHaveText('초안: 저장하지 않은 변경이 있습니다')
 
-      await win.getByRole('button', { name: '저장하고 적용' }).click()
+      await applyButton(win).click()
       await expect.poll(() => readCalls(tmp).includes(SLOW_MARK), { timeout: 45_000 }).toBe(true)
-      // 붙잡힌 동안: 편집 입력 잠김
+      // 붙잡힌 동안: 편집 입력 잠김(설정 패널은 처리 중에도 열 수 있음)
       await expect(fields).toHaveAttribute('disabled')
-      await expect(nameInput).toBeDisabled()
+      await expect(panelFields).toHaveAttribute('disabled')
+      await expect(name).toBeDisabled()
+      await openSettings(win)
       await expect(lead).toBeDisabled()
       await expect(win.getByRole('button', { name: '알람 추가' })).toBeDisabled()
+      await closeSettings(win)
       await expect(draftTags(win).nth(0)).toHaveText('초안: 저장·적용 처리 중…')
 
       // 풀어 줌 → 적용 완료 → 다시 풀림, 고친 값이 새 기준값(미저장 없음)
       releaseOsascript(tmp)
-      await expect(outcome(win)).toContainText('저장하고 적용 완료', { timeout: 60_000 })
+      await expect(outcome(win)).toContainText('적용 완료', { timeout: 60_000 })
       await expect(fields).not.toHaveAttribute('disabled')
-      await expect(nameInput).toBeEnabled()
+      await expect(panelFields).not.toHaveAttribute('disabled')
+      await expect(name).toBeEnabled()
       await expect(lead).toBeEnabled()
-      await expect(nameInput).toHaveValue('아침 재즈 E2E')
+      await expect(name).toHaveValue('아침 재즈 E2E')
       await expect(draftTags(win).nth(0)).toHaveText('초안: 저장된 설정과 같습니다')
       await ipcBarrier(win)
     } finally {

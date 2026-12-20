@@ -174,6 +174,31 @@ GitHub 릴리스에서 받은 dmg 기준입니다.
 | Control+클릭 → 열기 우회가 되는지(Q1의 [가정]) | (기록) |
 | 날짜·macOS 버전 | (기록) |
 
+### #65 결정 — 최종 디자인 적용 (2026-12-19, M7과 M8 사이)
+
+설정 창을 디자인 P8(라이트)·P10(다크) 포스터 화면으로 바꿨습니다. 기준 문서는 남경 님 옵시디언 「최종 디자인 적용 코드 작업 가이드」, 최종 계획은 #65 댓글(Cursor 리뷰 반영판)입니다. 남경 님: 2026-12-19 20:48 KST "그냥 모두 승인으로 합시다". M7의 D1~D9와 구분해 **#65-D1~D10**으로 적습니다.
+
+| # | 결정 |
+|---|---|
+| #65-D1 | 글꼴 4개를 앱 안에: `@fontsource/noto-sans-kr` 5.3.2, `@fontsource/outfit` 5.3.1, `@fontsource/cormorant-garamond` 5.3.1, `@fontsource/michroma` 5.3.1(`devDependencies`, 정확한 버전, 모두 SIL OFL 1.1) |
+| #65-D2 | 디자인에 없는 기능은 오른쪽 **설정 패널**(dialog: aria-modal, 열면 닫기 버튼에 포커스, Esc로 닫고 여는 버튼으로 복귀, Tab 가둠) |
+| #65-D3 | 배경: 남경 님이 올린 P8·P10 최종 배경 이미지 `P8-final-background-light.png`·`P10-final-background-dark.png`(2880×1800). 처음엔 `smoke-bg-*.png`를 썼으나 최종 화면과 연기 모양이 달라 12/19 교체 |
+| #65-D4 | webp 변환은 `cwebp -q 80`(`desktop/src/renderer/src/assets/smoke-*.webp`, 각 약 160KB) |
+| #65-D5 | 알람 0개면 포스터에 "알람 추가" 버튼 하나. 누르면 새 알람을 고르고 이름에 포커스 |
+| #65-D6 | 버튼·결과 문구·배너·**새** 백업 안내문의 "저장하고 적용" → "적용". 이미 만든 백업의 README는 그대로이므로 새 안내문에 "v5.0의 '저장하고 적용'과 같은 버튼"을 병기 |
+| #65-D7 | 포스터 제목(알람 이름)을 눌러 바로 고침(`aria-label="알람 이름"`) |
+| #65-D8 | 왼쪽 위 상태 문구: 볼륨이 0~100 숫자면 `VOLUME n`을 붙이고, 꺼진 알람은 첫 단어 `PAUSED`, 그 밖에는 `SCHEDULED · YOUTUBE`(같은 단어를 두 번 쓰지 않도록 승인안의 "SCHEDULED"를 이렇게 구현) |
+| #65-D9 | 처음 창 크기는 1440×900을 작업 영역에 맞춰 비율대로 줄임(최소 960×600, `fitWindowSize`) |
+| #65-D10 | #27 로드맵에 "최종 디자인 (#65)" 한 줄(M7과 M8 사이), 이 절 |
+
+구현 요지:
+- **창:** `titleBarStyle: 'hiddenInset'`, 신호등 (28, 24), 배경색 `#EEEDEA`/`#0B0B0B`(`nativeTheme.updated`에서 갱신). `window.ts`는 여전히 electron을 `import type`으로만 쓰고 다크 여부·작업 영역은 `index.ts`가 넘깁니다. 창 끌기는 축소되지 않는 창 셸 맨 위 40px 띠(`-webkit-app-region: drag`)
+- **무대:** 1440×900을 `min(w/1440, h/900)`로 통째로 축소(`stageScale`). 배경은 최종 배경 이미지 한 장(연기·가로줄·필름 질감이 이미지에 들어 있어 CSS로 덧그리지 않음)이고 무대 밖
+- **글꼴과 CSP:** CSP에 `font-src`가 없어 `data:` 글꼴은 막히므로 renderer 빌드에 `assetsInlineLimit: 0`. `bundle.test.ts`가 빌드된 CSS의 `url()`이 모두 파일(`data:` 0건)이고 네 글꼴 woff2가 있는지 봄. CSP 문자열은 그대로
+- **NEXT IN:** Tray 상태에 `nextDayLetter`(벽시계 요일)만 더하고 renderer가 `nextTime`과 함께 남은 분을 계산(`minutesUntil`). `NextAlarm.at`(epoch)은 DST에서 밀리므로 싣지 않음. main이 매 분 상태를 보내므로 오늘 지난 시각의 7일 감싸기는 1분 미만만 보임
+- **화면 계산:** `draft.ts`의 순수 함수(`shiftTime`·`durationMin`·`durationPhrase`·`wakeAt`·`daysPhrase`·`statusPhrase`·`minutesUntil`·`nextInPhrase`·`timelineBars`(자정 넘김은 두 조각, 끝이 비면 최소 20분)·`timelineLabels`(겹치면 선택 알람 → 지금 → 다른 알람 → 시각 숫자 순)·`nextSelection`·`resolveSelection`·`stageScale`)와 `test/draft.test.ts`
+- **E2E:** 기능 시나리오는 그대로, 선택자만(`applyButton`·`nameInput`·`openSettings`·`closeSettings`·`revertDraft` 도우미). 새 시나리오 `e2e/poster.spec.ts`(±5분, 타임라인 선택, 패널 Esc·포커스 복귀)
+
 ## 마일스톤 (한 단계 = PR 하나)
 
 #27 반론 댓글 3절의 갱신본입니다. M2는 리뷰 지적(🟡9)에 따라 M2a·M2b로 나눴습니다.
@@ -189,6 +214,7 @@ GitHub 릴리스에서 받은 dmg 기준입니다.
 | **M5** Tray | Tray 메뉴(`spawnChild` 사용), `nextAlarm.ts`, 재생/정지, Dock 숨김, 갱신 시점, Tray "적용됨" 표시(`onTrayState`) | `nextAlarm` 표 기반 테스트 20개 이상. 메뉴 템플릿 스냅샷(dirty·broken 표시 포함). sandbox 정지 → fakebin 밖 `osascript` 0회 | M3 (M4와 병렬 가능) |
 | **M6** E2E + 실기기 | 전체 Playwright(`main` push에서만, nightly 없음. 2026-12-16 #57 D4·D9), 수동 체크리스트 이슈(#15 형식), TCC 확인 3항목 | E2E 통과. 실기기에서 `live-readonly` 확인 → **백업 후 사람이** 실제 적용(M6b: 알람 하나의 시각을 바꿔 적용 → 되돌려 다시 적용, **2회**, 2026-12-17 결정 3) → plist 4개·`pmset -g sched` 전후 비교 기록([M6b 체크리스트](m6b-device-checklist.md)). TCC: 앱 재생 시 권한 요청 주체 / launchd 알람이 전과 같이 재생 / ad-hoc 재빌드 후 다시 묻는지 | M4, M5 |
 | **M7** 패키징 | 데모용 ad-hoc `.dmg`(arm64), `extraResources`에 `sidecar.py`(fakebin 제외), 아이콘, `release-notes/v5.0.md`, `release-notes/create-releases.sh`의 `RELEASES`(`:13-22`)에 v5.0 추가와 dmg 업로드 | 앱 안에 `fakebin`·`.dev-home` 없음(`npx asar list` + `ls Resources`). `sidecar.py`가 asar 밖에 있음 **[가정 확인]**. 같은 Mac에서 설치 → `~/scripts` 감지. *(2026-12-18 #62: 확인은 `npm run inspect:package`를 dir 앱과 마운트한 dmg(`--dmg-root`)에 돌려 "결과: 통과", 설치·감지는 [M6b 체크리스트 부록](m6b-device-checklist.md#부록-m7-dmg-설치-확인). 위 "M7 결정")* | M6 |
+| **최종 디자인** (#65) | 설정 창을 P8·P10 포스터 화면으로(위 "#65 결정") | typecheck·lint·Vitest·E2E 통과, 1440×900·960×600·다크 화면 확인, CSP 그대로, `inspect:package` 통과 | M7 |
 | **M8** 포트폴리오 | README "데스크톱 앱" 절, `docs/05-v5-electron.md`(12/4 사후 검토 포함), 스크린샷·데모 GIF, `docs/ai-collaboration.md` v5 절 | README 링크 검사 통과. GIF ≤ 5MB. `v4.0..v5.0`에서 기존 알람 파일(`jazz_settings.py`·`jazz_settings.html`·`jazz_app.py`)은 변경 없음, `jazz.sh` 변경은 #47 승인분뿐, `desktop/`·`.github/`·`release-notes/`는 제외임을 명시 *(2026-12-18 #62 D9. 이전 문구: "`git diff v4.0..v5.0 -- '*.py' '*.sh' '*.html'`이 비어 있음을 명시" — M1~M6에서 데스크톱 앱·CI 스크립트·#47 `jazz.sh`가 이미 바뀌어 성립하지 않음)* | M7 |
 | M9 (선택) | 서명·공증·자동 업데이트, pywebview 정리 | Q1·Q3 결정 후 | M7 |
 

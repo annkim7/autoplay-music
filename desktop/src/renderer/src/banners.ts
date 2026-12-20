@@ -156,7 +156,7 @@ export function banners(app: AppStateView | undefined, cfg: ConfigView | undefin
         id: 'copy',
         level: 'warn',
         title: '복사본에서 실행 중',
-        lines: [`이 폴더: ${cfg.location.base}`, `지금 알람 예약이 실행하는 폴더: ${cfg.location.live.join(', ')}`, '"저장하고 적용"하면 경로를 보여 주는 확인 창이 한 번 더 뜹니다.'],
+        lines: [`이 폴더: ${cfg.location.base}`, `지금 알람 예약이 실행하는 폴더: ${cfg.location.live.join(', ')}`, '"적용"하면 경로를 보여 주는 확인 창이 한 번 더 뜹니다.'],
       })
     }
     if (cfg.warning) out.push({ id: 'warning', level: 'warn', title: '설정 파일 경고', lines: [cfg.warning] })

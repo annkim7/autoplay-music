@@ -219,7 +219,7 @@ export class TrayController {
     const cfg = this.#config
     const pending = this.#d.mode === 'live-readonly' ? [] : this.#queue.pending
     return {
-      ...(next ? { nextAlarm: formatNextAlarm(next), nextTime: next.start } : {}),
+      ...(next ? { nextAlarm: formatNextAlarm(next), nextTime: next.start, nextDayLetter: next.dayLetter } : {}),
       known: cfg !== undefined,
       dirty: cfg?.dirty ?? false,
       launchdBroken: cfg?.launchd_broken ?? [],

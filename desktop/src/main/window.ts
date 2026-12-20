@@ -24,13 +24,49 @@ export function secureWebPreferences(preloadPath: string): WebPreferences {
   }
 }
 
-export function buildWindowOptions(preloadPath: string): BrowserWindowConstructorOptions {
+/** 포스터 디자인(P8·P10) 기준 크기와 최소 크기 (#65) */
+export const WINDOW_SIZE = { width: 1440, height: 900 } as const
+export const WINDOW_MIN = { width: 960, height: 600 } as const
+/** macOS 신호등 버튼 위치(디자인의 빈 원 3개 자리) */
+export const TRAFFIC_LIGHT = { x: 28, y: 24 } as const
+/** 디자인 토큰 `--bg` (라이트 P8 / 다크 P10). renderer `styles.css`와 같은 값 */
+export const BG_LIGHT = '#EEEDEA'
+export const BG_DARK = '#0B0B0B'
+
+/** 창 배경색. 다크 여부는 호출하는 쪽(index.ts)이 `nativeTheme`으로 정합니다(이 파일은 electron을 import type으로만 씀). */
+export function windowBackground(dark: boolean): string {
+  return dark ? BG_DARK : BG_LIGHT
+}
+
+/**
+ * 처음 창 크기(#65-D9): 1440×900이 작업 영역보다 크면 비율을 지키며 줄입니다. 최소 크기보다 작게는 줄이지 않습니다.
+ * 작업 영역을 모르면 기본 크기 그대로.
+ */
+export function fitWindowSize(workArea: { width: number; height: number } | undefined): { width: number; height: number } {
+  const { width, height } = WINDOW_SIZE
+  if (!workArea || !(workArea.width > 0) || !(workArea.height > 0)) return { width, height }
+  const scale = Math.min(1, workArea.width / width, workArea.height / height)
+  return {
+    width: Math.max(WINDOW_MIN.width, Math.floor(width * scale)),
+    height: Math.max(WINDOW_MIN.height, Math.floor(height * scale)),
+  }
+}
+
+export interface WindowLook {
+  readonly dark?: boolean
+  readonly workArea?: { width: number; height: number }
+}
+
+export function buildWindowOptions(preloadPath: string, look: WindowLook = {}): BrowserWindowConstructorOptions {
   return {
     title: APP_NAME,
-    width: 960,
-    height: 720,
-    minWidth: 640,
-    minHeight: 480,
+    ...fitWindowSize(look.workArea),
+    minWidth: WINDOW_MIN.width,
+    minHeight: WINDOW_MIN.height,
+    // 제목 막대를 숨기고 진짜 신호등 버튼을 디자인 위치에 띄움. 창 끌기는 renderer의 맨 위 띠(-webkit-app-region: drag)
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { ...TRAFFIC_LIGHT },
+    backgroundColor: windowBackground(look.dark === true),
     show: false,
     webPreferences: secureWebPreferences(preloadPath),
   }
