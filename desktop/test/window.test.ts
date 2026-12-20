@@ -48,11 +48,11 @@ describe('secure defaults', () => {
 })
 
 describe('포스터 창 옵션 (#65)', () => {
-  it('기본 1440×900, 최소 960×600, hiddenInset, 신호등 (28, 24), 라이트 배경', () => {
+  it('기본 1152×720, 최소 960×600, hiddenInset, 신호등 (28, 24), 라이트 배경', () => {
     const o = buildWindowOptions('/p.js')
     expect(o).toMatchObject({
-      width: 1440,
-      height: 900,
+      width: 1152,
+      height: 720,
       minWidth: 960,
       minHeight: 600,
       titleBarStyle: 'hiddenInset',
@@ -69,13 +69,14 @@ describe('포스터 창 옵션 (#65)', () => {
   })
 
   it('작업 영역이 작으면 비율을 지켜 줄이고, 최소 크기 아래로는 줄이지 않음 (#65-D9)', () => {
-    expect(fitWindowSize(undefined)).toEqual({ width: 1440, height: 900 })
-    expect(fitWindowSize({ width: 2560, height: 1415 })).toEqual({ width: 1440, height: 900 })
-    // 1440×900 화면: 메뉴 막대를 뺀 작업 영역 1440×875 → 875/900 비율
-    expect(fitWindowSize({ width: 1440, height: 875 })).toEqual({ width: 1400, height: 875 })
+    expect(fitWindowSize(undefined)).toEqual({ width: 1152, height: 720 })
+    expect(fitWindowSize({ width: 2560, height: 1415 })).toEqual({ width: 1152, height: 720 })
+    expect(fitWindowSize({ width: 1440, height: 875 })).toEqual({ width: 1152, height: 720 })
+    // 작은 작업 영역 1280×700 → 700/720 비율
+    expect(fitWindowSize({ width: 1280, height: 700 })).toEqual({ width: 1120, height: 700 })
     expect(fitWindowSize({ width: 800, height: 500 })).toEqual({ width: 960, height: 600 })
-    expect(fitWindowSize({ width: 0, height: 0 })).toEqual({ width: 1440, height: 900 })
-    expect(buildWindowOptions('/p.js', { workArea: { width: 1440, height: 875 } })).toMatchObject({ width: 1400, height: 875 })
+    expect(fitWindowSize({ width: 0, height: 0 })).toEqual({ width: 1152, height: 720 })
+    expect(buildWindowOptions('/p.js', { workArea: { width: 1280, height: 700 } })).toMatchObject({ width: 1120, height: 700 })
   })
 })
 
