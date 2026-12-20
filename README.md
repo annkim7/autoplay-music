@@ -6,8 +6,8 @@
 이 레포는 **완성된 도구**보다 **만들어진 과정**을 보여 주려고 정리했습니다.
 한 줄짜리 파일럿 스크립트가 실행 로그를 근거로 개선되고, **구현 AI와 검수 AI를 분리한 협업**으로 실제 Mac에서만 드러나는 버그까지 잡아 가는 과정이 커밋, 이슈, PR에 그대로 남아 있습니다.
 
-<p align="center"><img src="docs/images/settings.png" width="560" alt="설정 화면"></p>
-<p align="center"><sub>설정 화면. 알람마다 시작·종료 시간, 요일, 검색어, 볼륨, Mac 깨우기를 정함 (예시 데이터로 렌더링)</sub></p>
+<p align="center"><img src="docs/images/v5/poster-light.jpg" width="720" alt="Autoplay Jazz 앱의 알람 화면"></p>
+<p align="center"><sub>v5 데스크톱 앱 Autoplay Jazz. 알람마다 시작·종료 시각, 요일, 검색어를 정함 (개발용 sandbox의 예제 데이터)</sub></p>
 
 **목차:** [한눈에 보기](#한눈에-보기) · [데스크톱 앱](#데스크톱-앱-autoplay-jazz-v5) · [설치](#설치-macos) · [사용법](#사용법) · [파일 구성](#파일-구성) · [테스트](#테스트) · [진행 과정](#진행-과정) · [기술적으로 흥미로웠던 문제](#기술적으로-흥미로웠던-문제) · [AI 협업 방식](#ai-협업-방식-요약) · [한계](#한계와-다음-할-일)
 
@@ -29,7 +29,11 @@
 
 설정 화면과 메뉴 막대(트레이)를 갖춘 Mac 앱입니다. Electron + React(TypeScript)로 만들었고, 기존 `jazz_settings.py`를 고치지 않고, 앱이 따로 띄우는 설정 서버(사이드카)로 감싸서 씁니다. 알람을 실제로 예약하는 방식(launchd·pmset·`jazz.sh`)은 v4.0과 같습니다. 만든 과정과 12/4 사고 사후 검토는 [05 문서](docs/05-v5-electron.md)에 있습니다.
 
-<!-- M8-SCREENSHOTS -->
+<p align="center">
+  <img src="docs/images/v5/poster-dark.jpg" width="49%" alt="다크 모드 알람 화면">
+  <img src="docs/images/v5/panel.jpg" width="49%" alt="설정 패널 알람 탭">
+</p>
+<p align="center"><sub>왼쪽: 다크 모드. 오른쪽: 설정 패널(볼륨·Mac 깨우기·재생 테스트). 위쪽 "개발용 sandbox" 안내는 테스트 모드에서만 보입니다.</sub></p>
 
 > 화면은 `main` 기준입니다. 이 디자인([#65](https://github.com/annkim7/autoplay-music/issues/65)·[#67](https://github.com/annkim7/autoplay-music/issues/67))은 v5.0 릴리스 뒤에 들어가서, [v5.0 dmg](https://github.com/annkim7/autoplay-music/releases/tag/v5.0)는 이전 화면입니다.
 
@@ -93,6 +97,9 @@ python3 jazz_settings.py
 - 터미널 창을 닫거나 `Ctrl+C`를 누르면 **설정 서버만** 꺼집니다. 이미 적용한 알람은 launchd가 실행하므로 서버 없이도 울립니다.
 
 #### 구 방식 (v4.0 pywebview)
+
+<p align="center"><img src="docs/images/settings.png" width="480" alt="v1~v4 설정 화면"></p>
+<p align="center"><sub>v1~v4의 설정 화면(브라우저·pywebview 공통, 예시 데이터)</sub></p>
 
 > v5부터는 [Autoplay Jazz 앱](#데스크톱-앱-autoplay-jazz-v5)을 쓰세요. 아래 pywebview 창은 v4.0 방식으로 남겨 둔 것이고, 정리 여부는 나중에 판단합니다([decisions.md Q3](docs/desktop/decisions.md#열린-질문-q1q9)).
 
