@@ -2,6 +2,7 @@
 import '@fontsource/noto-sans-kr/400.css'
 import '@fontsource/noto-sans-kr/500.css'
 import '@fontsource/outfit/200.css'
+import '@fontsource/outfit/300.css'
 import '@fontsource/outfit/400.css'
 import '@fontsource/cormorant-garamond/600.css'
 import '@fontsource/michroma/400.css'

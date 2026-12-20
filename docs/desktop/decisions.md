@@ -199,6 +199,26 @@ GitHub 릴리스에서 받은 dmg 기준입니다.
 - **화면 계산:** `draft.ts`의 순수 함수(`shiftTime`·`durationMin`·`durationPhrase`·`wakeAt`·`daysPhrase`·`statusPhrase`·`minutesUntil`·`nextInPhrase`·`timelineBars`(자정 넘김은 두 조각, 끝이 비면 최소 20분)·`timelineLabels`(겹치면 선택 알람 → 지금 → 다른 알람 → 시각 숫자 순)·`nextSelection`·`resolveSelection`·`stageScale`)와 `test/draft.test.ts`
 - **E2E:** 기능 시나리오는 그대로, 선택자만(`applyButton`·`nameInput`·`openSettings`·`closeSettings`·`revertDraft` 도우미). 새 시나리오 `e2e/poster.spec.ts`(±5분, 타임라인 선택, 패널 Esc·포커스 복귀)
 
+### #67 결정 — 설정 패널 디자인 적용 (2026-12-20)
+
+#65-D2의 설정 패널을 남경 님 시안 S1(알람·라이트)·S2(알람·다크)·S3(앱 설정)·S4(상태)로 다시 그렸습니다. 기준 문서는 옵시디언 「설정 패널 디자인 적용 코드 작업 가이드」, 계획은 #67 본문입니다. 없앤 기능은 없습니다.
+
+| # | 결정 |
+|---|---|
+| #67-D1 | 패널 488px(`min(488px, 100vw − 40px)`), 머리말 + 알약 탭 3개(알람 · 앱 설정 · 상태, 좌우 화살표·Home·End) + 스크롤 본문 + 세 탭 공통 바닥(재생 정지 · ⌘S · 저장). 세 탭 내용은 모두 그려 두고 `hidden`으로만 숨겨 고치던 값이 남음 |
+| #67-D2 | **화면 모드** 설정 추가: `AppSettings.theme`(`system`·`light`·`dark`, 기본 `system`, 잘못된 값은 `system`으로 읽음). main이 창을 만들기 전과 바뀔 때 `nativeTheme.themeSource`에 넣고(`src/main/theme.ts`), renderer는 그대로 `prefers-color-scheme`만 봄 → 연기 배경 `<picture>`도 따라 바뀜 |
+| #67-D3 | ⌘S는 패널이 열려 있을 때만 저장(초안). 창 전체 keydown(Esc와 같은 곳), `canStore`일 때만. 앱 메뉴에 ⌘S 단축키는 없음 |
+| #67-D4 | 알림 카드: 고친 초안이 있으면 "저장하지 않은 변경이 있어요"(지금 적용·되돌리기), 저장만 하고 적용 전이면 "적용되지 않은 변경이 있어요"(지금 적용). 지금 적용은 포스터의 "적용"과 같은 조건(`canStoreApply`)·같은 호출(확인 대화상자·자동 백업 그대로) |
+| #67-D5 | 알람 카드의 시각·요일은 읽기 전용(고치기는 포스터). 카드 빈 곳을 누르거나 이름 칸에 포커스하면 그 알람을 포스터에 띄움 |
+| #67-D6 | 볼륨은 0~100 슬라이더. 비어 있으면 "기본"(볼륨을 바꾸지 않음)으로 흐리게, 숫자일 때만 작은 "기본" 버튼으로 비움. 예전 파일의 잘못된 값은 그대로 글자로 보여 줌(서버 검증이 막음) |
+| #67-D7 | 상태 탭은 사이드카 `/api/status` 원문을 화면에서만 해석(`statusView.ts`: pmset 반복 깨우기 줄, launchd 라벨). 원문은 "원문 보기"·"최근 로그"로 접어 둠. BROKEN은 `launchd_broken` 라벨 |
+| #67-D8 | 색은 흑백 토큰(`--panel-*`, `--scrim`)만, 경고·오류 문장만 `--warn`·`--danger`. 아이콘은 인라인 SVG(`data:` URL 없음), 숫자는 Outfit 300(`@fontsource/outfit/300.css` 추가, 새 패키지 없음) |
+
+구현 요지:
+- **파일:** `SettingsPanel.tsx`(탭·바닥·세 탭), `panel/{Icons,Switch,SectionLabel,Pill,Segmented,Stepper}.tsx`, 계산 `draft.ts`(`stepLead`·`volumeView`·`wakeConflicts`·`rangePhrase`)·`statusView.ts`, 테스트 `test/panel.test.ts`·`test/appSettings.test.ts`
+- **접근성:** 스위치는 `role="switch"`·`aria-checked`, 화면 모드는 `radiogroup`(화살표로 고름), 메뉴 막대 설명은 `aria-describedby`. Tab 가둠은 숨긴 탭 안 요소와 `tabindex=-1`을 뺌. 원 버튼·스위치는 `::before`로 누르는 영역 44px
+- **E2E:** `apply.spec.ts`의 알람 행 선택자를 `.alarm-card`로. 새 `e2e/settingsPanel.spec.ts`: 탭 화살표·Tab 가둠·⌘S(열림 저장 / 닫힘 무반응), 화면 모드 다크 → `nativeTheme.themeSource`·`prefers-color-scheme`·배경 `smoke-dark` → 다시 켜도 유지 → 라이트
+
 ## 마일스톤 (한 단계 = PR 하나)
 
 #27 반론 댓글 3절의 갱신본입니다. M2는 리뷰 지적(🟡9)에 따라 M2a·M2b로 나눴습니다.

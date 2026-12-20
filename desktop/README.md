@@ -499,11 +499,11 @@ DockController (dock.ts) · AppSettingsStore (appSettings.ts) · loginItem.ts
 | 요일·검색어 | `days`·`query` |
 | 지금 재생해 보기 / 적용 | 재생 테스트 / 예전 "저장하고 적용"(같은 확인 대화상자·자동 백업) |
 | 타임라인 | 모든 알람 막대 + 지금 선, 막대를 누르면 그 알람 선택 |
-| SETTINGS · 설정 | 오른쪽 설정 패널: 알람 목록(이름·켜짐·볼륨·깨우기·재생 테스트·삭제), 알람 추가, 변경 되돌리기, 미리 깨우기, 저장(초안), 재생 정지, 앱 설정, 상태, 모드·버전·새로고침 |
+| SETTINGS · 설정 | 오른쪽 설정 패널(#67, 탭 3개). **알람:** 저장·적용 알림 카드(지금 적용·되돌리기), 미리 깨우기 −/+, 알람 카드(이름·켜짐·볼륨·Mac 깨우기·재생 테스트·삭제), 알람 추가. **앱 설정:** 화면 모드(시스템·라이트·다크), 메뉴 막대 스위치 3개. **상태:** Mac 깨우기(pmset)·launchd 예약·최근 로그·실행 환경·버전·새로고침. 바닥: 재생 정지, ⌘S 저장(초안) |
 
 - 배너·결과 문구는 포스터 위쪽 가운데, 초안 상태 배지는 적용 버튼 아래에 있습니다.
-- 다크는 macOS 화면 모드를 그대로 따릅니다(`prefers-color-scheme`).
-- 파일: `src/renderer/src/{Stage,Backdrop,SettingsPanel}.tsx`, `src/renderer/src/poster/*`, 계산은 `draft.ts`(테스트 `test/draft.test.ts`).
+- 화면 모드는 설정 패널 › 앱 설정에서 고릅니다. 기본 "시스템"은 macOS 화면 모드를 따르고, 라이트·다크는 고정합니다(`nativeTheme.themeSource`, 다시 켜도 유지).
+- 파일: `src/renderer/src/{Stage,Backdrop,SettingsPanel}.tsx`, `src/renderer/src/poster/*`, `src/renderer/src/panel/*`, 계산은 `draft.ts`·`statusView.ts`(테스트 `test/draft.test.ts`·`test/panel.test.ts`).
 - 글꼴: Noto Sans KR · Outfit · Cormorant Garamond · Michroma(`@fontsource/*`, SIL Open Font License 1.1). 빌드할 때 `out/renderer/assets/`로 복사되어 오프라인에서도 보입니다. CSP에 `font-src`가 없어 `data:` 글꼴은 막히므로 `assetsInlineLimit: 0`입니다.
 - 배경 이미지 `src/renderer/src/assets/smoke-{light,dark}.webp`: P8·P10 최종 배경 이미지(2880×1800, 연기·가로줄·필름 질감 포함)를 `cwebp -q 80`으로 변환. CSS로 위치를 옮기거나 질감을 덧그리지 않습니다.
 

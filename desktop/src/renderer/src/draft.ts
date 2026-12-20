@@ -401,3 +401,49 @@ export function stageScale(viewW: number, viewH: number): number {
   if (!(viewW > 0) || !(viewH > 0)) return 1
   return Math.min(viewW / STAGE.width, viewH / STAGE.height)
 }
+
+// ───────────────────────── 설정 패널 계산 (#67, 시안 S1~S4) ─────────────────────────
+
+export const LEAD_MIN = 0
+export const LEAD_MAX = 60
+const LEAD_START = 5
+
+/**
+ * 미리 깨우기 −/+ (1분씩, 0~60에서 멈춤 = 서버 검증 범위). 숫자가 아니면 5에서 시작합니다(그 자체를 돌려줌).
+ * 결과는 초안 형식 그대로 문자열.
+ */
+export function stepLead(v: string, delta: number): string {
+  const t = v.trim()
+  if (!/^\d{1,3}$/.test(t)) return String(LEAD_START)
+  return String(Math.min(LEAD_MAX, Math.max(LEAD_MIN, Number(t) + delta)))
+}
+
+export interface VolumeView {
+  /** 빈 값("볼륨을 바꾸지 않음") */
+  readonly isDefault: boolean
+  /** 슬라이더 위치 0~100 (빈 값·잘못된 값이면 50 가운데에 흐리게) */
+  readonly slider: number
+  /** 숫자 자리 글자: 빈 값이면 "기본", 잘못된 값이면 그대로 */
+  readonly label: string
+  /** 0~100 정수가 아닌 값(직접 고친 파일 등). 숫자 자리에 그대로 보여 저장 때 서버가 알려 줌 */
+  readonly invalid: boolean
+}
+
+/** 알람 볼륨(문자열) → 슬라이더 표시. 서버 규칙: 빈 값 또는 0~100 정수 */
+export function volumeView(v: string): VolumeView {
+  const t = v.trim()
+  if (t === '') return { isDefault: true, slider: 50, label: '기본', invalid: false }
+  if (/^\d{1,3}$/.test(t) && Number(t) <= 100) return { isDefault: false, slider: Number(t), label: String(Number(t)), invalid: false }
+  return { isDefault: false, slider: 50, label: t, invalid: true }
+}
+
+/** 켜진 알람 중 Mac 깨우기가 2개 이상이면 그 알람 key들(서버는 하나만 허용). 아니면 빈 배열 */
+export function wakeConflicts(alarms: readonly Pick<DraftAlarm, 'key' | 'enabled' | 'wake'>[]): string[] {
+  const keys = alarms.filter((a) => a.enabled && a.wake).map((a) => a.key)
+  return keys.length > 1 ? keys : []
+}
+
+/** 알람 카드의 시각 줄: `08:00 – 08:30`, 끝이 비면 `08:00 –` */
+export function rangePhrase(start: string, end: string): string {
+  return end.trim() ? `${start} – ${end}` : `${start} –`
+}
