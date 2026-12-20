@@ -3,7 +3,8 @@
  *
  * - `TrayStateView`: main → renderer(`onTrayState`). 경로·토큰·포트는 담지 않습니다(S22).
  *   다음 알람은 **적용된 값**(등록된 예약) 기준이라 폼의 "초안"과 구분해 "적용됨"으로 보여 줍니다(ADR-0003 3절).
- * - `AppSettings`: 앱 자체 설정 3개(Q-M5-2 → 가), **모두 기본 꺼짐**. 손으로 쓴 검증(zod 없음).
+ * - `AppSettings`: 앱 자체 설정(Q-M5-2 → 가). 불리언 3개는 **모두 기본 꺼짐**, 화면 모드 `theme`은 기본 'system'(#67).
+ *   손으로 쓴 검증(zod 없음).
  */
 
 export type PendingTrayAction = { readonly kind: 'play'; readonly alarmId: string; readonly label: string } | { readonly kind: 'stop' }
@@ -59,6 +60,14 @@ export interface TrayStateView {
 
 export const EMPTY_TRAY_STATE: TrayStateView = { known: false, dirty: false, launchdBroken: [], pending: [], actionSeq: 0 }
 
+/** 화면 모드(#67). 'system'이면 macOS 설정을 따름. main이 `nativeTheme.themeSource`로 반영 */
+export type ThemeChoice = 'system' | 'light' | 'dark'
+export const THEME_CHOICES: readonly ThemeChoice[] = ['system', 'light', 'dark']
+
+export function isThemeChoice(v: unknown): v is ThemeChoice {
+  return typeof v === 'string' && (THEME_CHOICES as readonly string[]).includes(v)
+}
+
 export interface AppSettings {
   /** 로그인 시 자동 실행 */
   readonly loginItem: boolean
@@ -66,10 +75,13 @@ export interface AppSettings {
   readonly trayOnly: boolean
   /** 메뉴 막대에 다음 알람 시각 표시 */
   readonly showTimeInTray: boolean
+  /** 화면 모드. 기본 'system' */
+  readonly theme: ThemeChoice
 }
 
-export const DEFAULT_APP_SETTINGS: AppSettings = { loginItem: false, trayOnly: false, showTimeInTray: false }
-export const APP_SETTING_KEYS = ['loginItem', 'trayOnly', 'showTimeInTray'] as const
+export const DEFAULT_APP_SETTINGS: AppSettings = { loginItem: false, trayOnly: false, showTimeInTray: false, theme: 'system' }
+export const APP_SETTING_KEYS = ['loginItem', 'trayOnly', 'showTimeInTray', 'theme'] as const
+type BooleanSettingKey = 'loginItem' | 'trayOnly' | 'showTimeInTray'
 
 /** renderer에 보내는 설정 + 로그인 항목을 실제로 바꾸는지(개발 중이면 false → 안내 문구) */
 export interface AppSettingsView extends AppSettings {
@@ -84,7 +96,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * 저장 파일 읽기(너그럽게): 깨졌거나 모르는 값이면 그 키는 기본값(false). 모르는 키는 버립니다.
+ * 저장 파일 읽기(너그럽게): 깨졌거나 모르는 값이면 그 키는 기본값(false, theme은 'system'). 모르는 키는 버립니다.
  * 불리언 `true`만 켜짐으로 봅니다(`"true"`·1은 꺼짐).
  */
 export function appSettingsFromFile(v: unknown): AppSettings {
@@ -93,20 +105,26 @@ export function appSettingsFromFile(v: unknown): AppSettings {
     loginItem: v['loginItem'] === true,
     trayOnly: v['trayOnly'] === true,
     showTimeInTray: v['showTimeInTray'] === true,
+    theme: isThemeChoice(v['theme']) ? v['theme'] : 'system',
   }
 }
 
-/** renderer가 보낸 변경(엄격하게): 객체, 아는 키만, 값은 불리언, 1개 이상. 아니면 오류 문장 */
+/** renderer가 보낸 변경(엄격하게): 객체, 아는 키만, 불리언 키는 불리언·theme은 세 값 중 하나, 1개 이상. 아니면 오류 문장 */
 export function parseAppSettingsPatch(v: unknown): { ok: true; value: Partial<AppSettings> } | { ok: false; error: string } {
   if (!isRecord(v)) return { ok: false, error: '설정 변경 형식 오류' }
   const keys = Object.keys(v)
   if (keys.length === 0 || keys.length > APP_SETTING_KEYS.length) return { ok: false, error: '설정 변경 형식 오류' }
-  const out: { -readonly [K in keyof AppSettings]?: boolean } = {}
+  const out: { -readonly [K in keyof AppSettings]?: AppSettings[K] } = {}
   for (const k of keys) {
     if (!(APP_SETTING_KEYS as readonly string[]).includes(k)) return { ok: false, error: `모르는 설정: ${k.slice(0, 32)}` }
     const val = v[k]
+    if (k === 'theme') {
+      if (!isThemeChoice(val)) return { ok: false, error: '설정 값 형식 오류: theme' }
+      out.theme = val
+      continue
+    }
     if (typeof val !== 'boolean') return { ok: false, error: `설정 값은 켜짐/꺼짐만: ${k}` }
-    out[k as keyof AppSettings] = val
+    out[k as BooleanSettingKey] = val
   }
   return { ok: true, value: out }
 }

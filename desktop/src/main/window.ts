@@ -25,7 +25,8 @@ export function secureWebPreferences(preloadPath: string): WebPreferences {
 }
 
 /** 포스터 디자인(P8·P10) 기준 크기와 최소 크기 (#65) */
-export const WINDOW_SIZE = { width: 1440, height: 900 } as const
+/** 처음 창 크기: 무대 1440×900의 80%(같은 16:10, 2026-12-20 남경 님 요청으로 20% 줄임). 무대는 창에 맞춰 통째로 축소 */
+export const WINDOW_SIZE = { width: 1152, height: 720 } as const
 export const WINDOW_MIN = { width: 960, height: 600 } as const
 /** macOS 신호등 버튼 위치(디자인의 빈 원 3개 자리) */
 export const TRAFFIC_LIGHT = { x: 28, y: 24 } as const
@@ -39,7 +40,7 @@ export function windowBackground(dark: boolean): string {
 }
 
 /**
- * 처음 창 크기(#65-D9): 1440×900이 작업 영역보다 크면 비율을 지키며 줄입니다. 최소 크기보다 작게는 줄이지 않습니다.
+ * 처음 창 크기(#65-D9): 1152×720이 작업 영역보다 크면 비율을 지키며 줄입니다. 최소 크기보다 작게는 줄이지 않습니다.
  * 작업 영역을 모르면 기본 크기 그대로.
  */
 export function fitWindowSize(workArea: { width: number; height: number } | undefined): { width: number; height: number } {

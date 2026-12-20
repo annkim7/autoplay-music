@@ -31,15 +31,19 @@ describe('emptyDraftReason (Q-M5-5)', () => {
     expect(app).toContain('const canStoreApply = canApply && !emptyReason')
     expect(app).toContain('canStore={canStore}')
     expect(app).toContain('canStoreApply={canStoreApply}')
-    const saveBtn = panel.slice(panel.indexOf('disabled={!canStore}'), panel.indexOf('저장(초안)\n'))
-    expect(saveBtn).toContain('window.jazz.save(')
+    // #67: 바닥의 "저장"(aria-label 저장(초안))은 canStore로 막고 save()를 부름. save()와 ⌘S가 window.jazz.save를 씀
+    expect(panel).toMatch(/aria-label="저장\(초안\)"[\s\S]{0,200}disabled=\{!canStore\}[\s\S]{0,300}onClick=\{save\}/)
+    expect(panel).toMatch(/const save = \(\): void => \{\s*if \(draft\) void p\.run\('save', \(\) => window\.jazz\.save\(/)
+    expect(panel).toMatch(/if \(saveRef\.current\.canStore\) saveRef\.current\.save\(\)/)
+    // 알림 카드의 "지금 적용"은 포스터의 "적용"과 같은 조건·호출
+    expect(panel).toMatch(/disabled=\{!p\.canStoreApply\}[\s\S]{0,300}window\.jazz\.apply\([\s\S]{0,80}지금 적용/)
     const applyBtn = poster.slice(poster.indexOf('disabled={!canStoreApply}'), poster.indexOf('          적용\n'))
     expect(applyBtn).toContain('window.jazz.apply(')
     // 재생 테스트·지금 재생해 보기·재생 정지 버튼은 여전히 canSave
     expect(panel).toMatch(/disabled=\{!canSave\}[\s\S]{0,400}testPlay[\s\S]{0,200}재생 테스트/)
     expect(poster).toMatch(/disabled=\{!canSave \|\| !a\}[\s\S]{0,400}testPlay[\s\S]{0,200}지금 재생해 보기/)
-    expect(panel).toMatch(/disabled=\{!canSave\}[^\n]*testStop/)
-    expect(panel).toContain('{emptyReason && <span className="reason empty-reason">{emptyReason}</span>}')
+    expect(panel).toMatch(/disabled=\{!canSave\}[\s\S]{0,200}window\.jazz\.testStop\(\)[\s\S]{0,80}재생 정지/)
+    expect(panel).toContain('{emptyReason && <span className="empty-reason">{emptyReason}</span>}')
     expect(poster).toContain('{emptyReason && <span className="tag reason empty-reason">{emptyReason}</span>}')
   })
 })

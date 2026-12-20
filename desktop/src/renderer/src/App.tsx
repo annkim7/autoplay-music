@@ -337,6 +337,7 @@ export function App() {
         open={panelOpen}
         onClose={closePanel}
         draft={draft}
+        cfg={cfg}
         selectedKey={selectedKey}
         onSelect={select}
         update={update}
@@ -349,6 +350,7 @@ export function App() {
         locked={locked}
         canSave={canSave}
         canStore={canStore}
+        canStoreApply={canStoreApply}
         writes={writes}
         emptyReason={emptyReason}
         run={run}

@@ -64,7 +64,7 @@ test('2. delete warning cancel (S17) — 알람 삭제 뒤 적용, 경고에서 
   await withApp(tmp, { dialogs: [0] }, async (app) => {
     const win = await openForm(app)
     await openSettings(win)
-    const rows = win.locator('table.editor tbody tr')
+    const rows = win.locator('.alarm-card')
     await expect(rows).toHaveCount(2)
     await expect(rows.nth(1).locator('input[type="text"]').first()).toHaveValue('수면 재즈')
     await rows.nth(1).getByRole('button', { name: '삭제' }).click()

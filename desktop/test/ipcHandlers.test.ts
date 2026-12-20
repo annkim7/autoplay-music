@@ -29,11 +29,11 @@ function setup(opts: { failSave?: boolean } = {}) {
       testStop: async () => (calls.push(['testStop']), nr),
       setDraftDirty: (d) => void calls.push(['dirty', d]),
       getTrayState: () => (calls.push(['tray']), { known: false, dirty: false, launchdBroken: [], pending: [], actionSeq: 0 }),
-      getAppSettings: () => (calls.push(['settings']), { loginItem: false, trayOnly: false, showTimeInTray: false, loginItemReal: false }),
+      getAppSettings: () => (calls.push(['settings']), { loginItem: false, trayOnly: false, showTimeInTray: false, theme: 'system', loginItemReal: false }),
       setAppSettings: (p) => {
         calls.push(['setSettings', p])
         if (opts.failSave) throw new Error('/secret/path/app-settings.json: EACCES')
-        return { loginItem: false, trayOnly: false, showTimeInTray: false, ...p, loginItemReal: false }
+        return { loginItem: false, trayOnly: false, showTimeInTray: false, theme: 'system', ...p, loginItemReal: false }
       },
     },
   )
@@ -141,7 +141,7 @@ describe('registerIpc', () => {
   it('M5: setAppSettings는 아는 키·불리언만 넘기고, 저장 실패 문구(경로)는 renderer로 보내지 않음', async () => {
     const good = setup()
     const r = await good.handlers.get(IPC.setAppSettings)?.(good.ev(rendererFileUrl), { showTimeInTray: true })
-    expect(r).toStrictEqual({ ok: true, value: { loginItem: false, trayOnly: false, showTimeInTray: true, loginItemReal: false } })
+    expect(r).toStrictEqual({ ok: true, value: { loginItem: false, trayOnly: false, showTimeInTray: true, theme: 'system', loginItemReal: false } })
     expect(good.calls).toStrictEqual([['setSettings', { showTimeInTray: true }]])
 
     const bad = setup({ failSave: true })

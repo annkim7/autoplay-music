@@ -10,6 +10,7 @@ import type { AppSettingsView } from '../shared/tray'
 import { ApiProxy, getWith, verifyPing } from './apiProxy'
 import { sidecarScriptPath } from './appPaths'
 import { AppSettingsStore } from './appSettings'
+import { applyTheme } from './theme'
 import { AppStateStore } from './appState'
 import { BackupStore, backupRoot } from './backup'
 import { devHomeOf, devPathOverrides } from './devPaths'
@@ -303,6 +304,8 @@ function startApp(): { openWindow: boolean } {
   const loginPort: LoginItemPort = createLoginItemPort({ packaged: app.isPackaged, mode, api: app })
   syncAtStartup(loginPort, settings.value.loginItem)
   const settingsView = (): AppSettingsView => ({ ...settings.value, loginItemReal: loginPort.real })
+  // 화면 모드(#67): 창을 만들기 전에 정해야 첫 화면이 깜빡이지 않음(createWindow가 shouldUseDarkColors를 읽음)
+  applyTheme(nativeTheme, settings.value.theme)
 
   const view = createTrayView()
   const launch = plan.launch
@@ -340,6 +343,7 @@ function startApp(): { openWindow: boolean } {
   }
   settings.onChange((next, before) => {
     onLoginItemChanged(loginPort, before.loginItem, next.loginItem)
+    if (next.theme !== before.theme) applyTheme(nativeTheme, next.theme) // 창 배경색은 nativeTheme 'updated' 리스너가 맞춤
     ctl.render() // 메뉴 막대 시각 표시
   })
   // 갱신 시점(ADR-0003 4절): 매 분(컨트롤러), 잠자기 해제·화면 잠금 해제, 저장·적용 성공 직후, 사이드카 상태 변화.
