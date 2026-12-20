@@ -87,7 +87,7 @@ v4.0 pywebview 앱([#24](https://github.com/annkim7/autoplay-music/issues/24))�
 | 참여자 | 역할 | 하지 않은 일 |
 |---|---|---|
 | **나 (개발자)** | 마일스톤마다 결정(D1~Dn) 승인, 실기기 확인, 실제 시스템을 바꾸는 단계(실제 적용·릴리스 스크립트)를 직접 실행, 머지 | 코드 대부분을 직접 작성하지는 않음 |
-| **Claude** (계획·구현) | 계획 초안, 리뷰 반영·반론, 구현, 테스트, 문서 | 실제 `~/scripts`·launchd·pmset에서 아무것도 실행하지 않음(스냅숏 명령도 내가 붙여 넣어 실행, [M6b 결정 5](desktop/decisions.md#m6b-결정-2026-12-17-60)) |
+| **Claude** (계획·구현) | 계획 초안, 리뷰 반영·반론, 구현, 테스트, 문서 | 실제 적용과 전후 스냅숏(내가 Claude가 준 명령을 붙여 넣어 실행, [M6b 결정 5](desktop/decisions.md#m6b-결정-2026-12-17-60)), 릴리스 스크립트 실행 |
 | **Cursor** (리뷰) | 계획 리뷰, 구현 리뷰. 읽기 전용(Ask 모드) | 파일 수정, 설치, 실행 |
 
 ### 흐름
@@ -104,36 +104,37 @@ flowchart LR
   PR --> D[나<br/>실기기 확인·머지]
 ```
 
-- 모든 단계를 **이슈 댓글로** 남기고, 댓글 머리말에 쓴 에이전트(🤖 Claude / 🔍 Cursor)를 표시했습니다.
+- 단계마다 결과를 **이슈 댓글로** 남기고, 댓글 머리말에 쓴 에이전트(🤖 Claude / 🔍 Cursor)를 표시했습니다.
 - 리뷰는 항목마다 심각도(높음·중간·낮음)와 `파일:줄` 근거를 요구했고, Claude는 항목마다 수용·부분 수용·반론을 표로 답했습니다.
 - 결정이 필요한 것은 계획 끝의 "D1~Dn"으로 모아 쉬운 말로 묻고, 승인받은 뒤에만 구현했습니다. 결정은 [decisions.md](desktop/decisions.md)에 날짜와 함께 남겼습니다.
 - 12/4 사고 뒤에는 "AI가 실제 시스템에 닿지 않는 것"을 규칙이 아니라 구조로 만들었습니다([05 문서 사후 검토](05-v5-electron.md#124-사고-사후-검토)).
 
 ### AI가 틀린 것과, 누가 잡았나 (v5)
 
+이슈 댓글에서 고른 대표 사례입니다. 전체 지적을 센 통계는 아닙니다.
+
 | # | 계획·구현의 주장·결과물 | 실제 | 잡은 쪽 |
 |---|---|---|---|
 | 15 | M2a 사이드카 안전장치가 `~/scripts`를 검사하므로 실제 설치를 못 씀 | `~/scripts`가 링크이거나, 폴더는 그대로인데 안의 파일이 링크면 실제 설치가 기준 폴더가 됨 | Cursor ([M2a 리뷰](https://github.com/annkim7/autoplay-music/issues/27#issuecomment-7501440726), [후속](https://github.com/annkim7/autoplay-music/issues/27#issuecomment-7502982168)) |
-| 16 | 치명 종료 코드(10·20·21)면 사이드카를 다시 띄우지 않음(S11) | 핸드셰이크 10초 시간 초과가 먼저 나면 재시작될 수 있었음. `jazz.sh` 이름 비교도 대소문자를 구분해, 대소문자를 가리지 않는 macOS 볼륨에서 빠져나갈 길이 있었음 | Cursor ([M2b 리뷰](https://github.com/annkim7/autoplay-music/issues/27#issuecomment-7507226183)) |
+| 16 | 치명 종료 코드(10·20·21)면 사이드카를 다시 띄우지 않음(S11) | 핸드셰이크 10초 시간 초과가 먼저 나면 재시작될 수 있었음 | Cursor ([M2b 리뷰](https://github.com/annkim7/autoplay-music/issues/27#issuecomment-7507226183)) |
 | 17 | "적용 중" 종료 확인은 요청이 나가 있는 동안 | 확인 창·백업을 기다리는 동안은 요청이 없어 확인 없이 종료될 수 있었음 | Cursor ([M4 리뷰](https://github.com/annkim7/autoplay-music/issues/42#issuecomment-7514983201)) |
-| 18 | (M4 수정 뒤) 적용 중 종료는 "적용 중" 확인이 먼저 | 관리자 암호 창이 떠 있을 때 ⌘Q를 누르면 "초안을 버릴까요?"가 먼저 뜸 | **나** (실기기 체크리스트 10단계, [#60](https://github.com/annkim7/autoplay-music/issues/60#issuecomment-7806887513)) |
+| 18 | (M4 수정 뒤) 적용 중 종료는 "적용 중" 확인이 먼저 | 관리자 암호 창이 떠 있을 때 ⌘Q를 누르면 "초안을 버릴까요?"가 먼저 떴음. 고쳐서 v5.0에 넣음(`f21bfe5`) | **나** (실기기 체크리스트 10단계, [#60](https://github.com/annkim7/autoplay-music/issues/60#issuecomment-7806887513)) |
 | 19 | 패키징 계획: 같은 Mac에서 빌드한 앱은 Gatekeeper 경고 없이 열림 | 확인하지 않은 가정. 체크리스트에 기록 칸을 두고 실제로 보게 함 | Cursor ([M6b 계획 리뷰](https://github.com/annkim7/autoplay-music/issues/60#issuecomment-7794016702)) |
 | 20 | M8 완료 조건 "`git diff v4.0..v5.0 -- '*.py' '*.sh' '*.html'`이 비어 있음" | M1~M6에서 이미 9개 파일이 바뀌어 성립하지 않음 | Cursor가 인용 오류를 지적 → Claude가 다시 확인하다 조건 자체가 틀린 것을 발견 ([#62](https://github.com/annkim7/autoplay-music/issues/62#issuecomment-7832339443)) |
 | 21 | M7 구현 완료 | 아이콘·릴리스 노트 파일이 커밋되지 않은 채였음 | Cursor ([M7 구현 리뷰](https://github.com/annkim7/autoplay-music/issues/62#issuecomment-7833362097)) |
-| 22 | dmg 배경은 `.background` 폴더 | 실제 dmg를 마운트하니 `.background.tiff` 파일 | 실측 검사 (마운트한 dmg에 `inspect:package --dmg-root`, [#62](https://github.com/annkim7/autoplay-music/issues/62)) |
+| 22 | dmg 배경은 `.background` 폴더 | 실제 dmg를 마운트하니 `.background.tiff` 파일 | 실측 검사 (마운트한 dmg에 `inspect:package --dmg-root`, [decisions "M7 결정"](desktop/decisions.md#m7-결정-2026-12-18-62)) |
 | 23 | 디자인 계획: 다음 알람까지 남은 시간을 epoch 시각으로 계산 | 그 값은 일광 절약 시간에 밀리므로 화면 표시에 쓰지 말라고 코드 주석이 이미 못 박고 있었음 | Cursor ([#65 계획 리뷰](https://github.com/annkim7/autoplay-music/issues/65#issuecomment-7866342217)) |
 | 24 | 디자인 구현: 배경 이미지를 import | 이미지 파일이 커밋되지 않아 새로 받으면 빌드 실패 | Cursor ([#65 구현 리뷰](https://github.com/annkim7/autoplay-music/issues/65#issuecomment-7867140007)) |
 
-**정리:** v5에서 고른 10건 중 7건을 Cursor 리뷰가, 1건을 내가 실기기에서, 1건을 실제 dmg로 돌린 검사가 잡았고, 1건은 Cursor 지적을 Claude가 다시 확인하다 드러났습니다. v3까지와 비슷하게 **구현한 쪽이 "됐다"고 한 것**(15·16·17·21·24)이 가장 많이 틀렸습니다. 리뷰를 거친 수정(17)도 실기기에서 다른 경로(18)가 남아 있었습니다.
+**정리:** v5에서 고른 10건 중 7건을 Cursor 리뷰가, 1건을 내가 실기기에서, 1건을 실제 dmg로 돌린 검사가 잡았고, 1건은 Cursor 지적을 Claude가 다시 확인하다 드러났습니다. 고른 10건 중 5건(15·16·17·21·24)은 구현을 마친 뒤 리뷰에서 나온 문제였습니다. 리뷰를 거친 수정(17)에도 실기기에서 다른 경로(18)가 남아 있었습니다.
 
 ### 이번에 바꾼 관행
 
-- **사실과 가정을 나눠 적기:** 계획마다 "확인한 사실(명령과 출력)"과 "미확인"을 따로 두었습니다. 리뷰는 미확인을 단정한 곳을 집중해서 봤습니다(19).
+- **사실과 가정을 나눠 적기:** 계획에 "확인한 사실(명령과 출력)"과 "미확인"을 따로 두었습니다. 리뷰는 미확인을 단정한 곳을 집중해서 봤습니다(19).
 - **결정은 사람에게 모아서:** 새 패키지 설치, CI 비용, 실제 시스템을 바꾸는 단계는 D 항목으로만 진행했습니다. 예: electron-builder는 정확한 버전 하나만 승인([M6b 결정 1](desktop/decisions.md#m6b-결정-2026-12-17-60)).
-- **AI는 실제 시스템에서 아무것도 실행하지 않음:** 실제 적용 2회, 전후 스냅숏, 릴리스 스크립트 실행은 모두 내가 했습니다.
-- **같은 리뷰어가 수정까지 다시 보기:** 구현 리뷰 → 반영 → 후속 리뷰를 같은 이슈에서 이어 갔습니다(예: M4는 리뷰 5번).
+- **실제 시스템을 바꾸는 단계는 사람이:** 실제 적용 2회, 전후 스냅숏, 릴리스 스크립트 실행은 모두 내가 했습니다.
+- **같은 리뷰어가 수정까지 다시 보기:** 구현 리뷰 → 반영 → 후속 리뷰를 같은 이슈에서 이어 갔습니다(예: [M4](https://github.com/annkim7/autoplay-music/issues/42)는 Cursor 리뷰 댓글 5개).
 
 ### 한계
 
 - 리뷰어도 AI라서 높음으로 표시한 지적도 코드와 대조한 뒤에만 반영했습니다. 리뷰가 놓친 것(18)은 실기기 확인이 잡았습니다.
-- 위 10건은 이슈 댓글에서 고른 것이고, 전체 지적을 세어 본 통계가 아닙니다.

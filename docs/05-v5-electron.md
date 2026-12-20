@@ -41,9 +41,9 @@ v4.0에서 설정 화면을 pywebview 창으로 띄웠지만 Mac 앱답지 않�
 | 겹 | 하는 일 | 자세히 |
 |---|---|---|
 | 1. 모드 분리 | `sandbox`(가짜 홈·가짜 명령) / `live-readonly`(읽기만) / `live`(패키징된 앱에서만). 패키징 전에는 `live`를 고를 수 없음 | [안전 규칙](desktop/safety-rules.md) S5·S6, `desktop/src/main/safety.ts` |
-| 2. 단일 관문 | 자식 프로세스는 `spawnChild` 한 곳에서만 띄우고, 다른 곳의 `child_process`는 lint가 막음 | S7·S8 |
-| 3. import 전 안전장치 | 사이드카가 `jazz_settings`를 import하기 **전에** 홈·명령 경로·사용자 이름을 검사하고 어긋나면 서버를 띄우지 않음 | [ADR-0001](adr/0001-electron-python-communication.md) 2절 |
-| 4. 409 네이티브 확인 | 복사본 적용은 Mac 기본 확인 창으로 묻고, 취소하면 아무것도 안 바뀜 | S15 |
+| 2. 단일 관문 | 자식 프로세스는 `spawnChild` 한 곳에서만 띄우고(다른 곳의 `child_process`는 lint가 막음), 모드별 환경만 넘김(`process.env`를 물려주지 않음) | S7·S8 |
+| 3. import 전 안전장치 | sandbox에서 사이드카가 `jazz_settings`를 import하기 **전에** 홈·명령 경로·사용자 이름을 검사하고 어긋나면 서버를 띄우지 않음 | S10, [ADR-0001](adr/0001-electron-python-communication.md) 2절 |
+| 4. 409 네이티브 확인 | 복사본 적용은 Mac 기본 확인 창으로 묻고, 취소하면 설정과 예약은 바뀌지 않음 | S15 |
 | 5. 삭제 경고 | 적용으로 사라지는 예약이 있으면 먼저 알림(12/4의 "수면 재즈 삭제" 대응) | S17 |
 | 6. 자동 백업 | 적용 직전 설정·plist·pmset 상태를 백업(최근 20개) | S18, Q8 |
 
@@ -51,9 +51,9 @@ v4.0에서 설정 화면을 pywebview 창으로 띄웠지만 Mac 앱답지 않�
 
 ### 돌아보며
 
-- **잘한 것:** 사고 직후 복구하고 그날 409 가드를 넣었고, 그 가드가 "화면 단계일 뿐"이라는 한계를 ADR에 적어 다음 설계의 출발점으로 삼았습니다([ADR-0002](adr/0002-data-dir-and-safety-rules.md#구조적-원인)).
-- **아쉬운 것:** 개발용 복사본이 실제 예약을 바꿀 수 있다는 것은 사고 전에도 코드에서 알 수 있었습니다(`HOME`·`PATH`로 정해지는 세 경로). "개발 환경에서 실제 시스템에 닿는 길"을 먼저 표로 그려 보지 않았습니다.
-- **다시 한다면:** 실제 시스템을 바꾸는 프로그램은 개발을 시작하기 전에 "테스트가 실제 시스템에 닿을 수 있는 경로"를 먼저 나열하고, 각 경로를 코드로 막은 뒤에 기능을 만듭니다. v5는 이 순서(M0에서 ADR과 안전 규칙 S1~S24부터 승인)로 진행했습니다.
+- **잘한 것:** 사고 당일 복구하고 409 가드를 넣었고([PR #25](https://github.com/annkim7/autoplay-music/pull/25), 2026-12-04 머지), 그 가드가 "화면 단계일 뿐"이라는 한계를 ADR에 적어 다음 설계의 출발점으로 삼았습니다([ADR-0002](adr/0002-data-dir-and-safety-rules.md#구조적-원인)).
+- **아쉬운 것:** 개발용 복사본과 실제 설치가 같은 `HOME`·`PATH`·사용자 이름을 썼고, 이를 막는 장치가 없었습니다([ADR-0002](adr/0002-data-dir-and-safety-rules.md#구조적-원인)). 화면도 "어느 폴더의 설정인지"를 보여 주지 않았습니다.
+- **앞으로:** 실제 시스템을 바꾸는 프로그램은 개발을 시작하기 전에 "테스트가 실제 시스템에 닿을 수 있는 경로"를 먼저 나열하고, 각 경로를 코드로 막은 뒤에 기능을 만듭니다. v5는 이 순서(M0에서 ADR과 안전 규칙 S1~S24부터 승인)로 진행했습니다.
 
 ## 설계
 
@@ -61,7 +61,8 @@ v4.0에서 설정 화면을 pywebview 창으로 띄웠지만 Mac 앱답지 않�
 flowchart LR
   R["renderer<br/>React 화면"] -->|"window.jazz<br/>(preload)"| M["main<br/>IPC · 프록시 · 트레이"]
   M -->|"토큰 주입<br/>127.0.0.1 임의 포트"| S["sidecar.py<br/>jazz_settings를 import"]
-  S -->|"적용할 때만"| L["launchd · pmset"]
+  S -->|"적용: 예약 변경"| L["launchd<br/>예약"]
+  S -->|"적용: 깨우기 변경"| P["pmset<br/>Mac 깨우기"]
   L -->|"예약 시각"| J["jazz.sh<br/>Brave 재생·종료"]
 ```
 
@@ -72,21 +73,21 @@ flowchart LR
 
 ## 진행
 
-마일스톤마다 이슈를 열고 계획 → 리뷰 → 반영 → 결정 승인 → 구현 → 리뷰 → PR 순서로 갔습니다(방식은 [AI 협업 기록](ai-collaboration.md#v4v5-paseo로-구현과-리뷰-나누기-2026-12-04--12-20)).
+이슈·PR 번호는 [#27 진행 현황](https://github.com/annkim7/autoplay-music/issues/27)을 따릅니다(M0~M3은 #27 댓글에서 진행한 뒤 단계별 이슈로 옮겨 적은 `retro` 이슈). 마일스톤마다 계획 → 리뷰 → 반영 → 결정 승인 → 구현 → 리뷰 → PR 순서로 갔습니다(방식은 [AI 협업 기록](ai-collaboration.md#v4v5-paseo로-구현과-리뷰-나누기-2026-12-04--12-20)).
 
 | 단계 | 내용 | 이슈 · PR |
 |---|---|---|
-| M0 | ADR 3개, 안전 규칙 S1~S24, 앱 이름·번들 ID | [#37](https://github.com/annkim7/autoplay-music/issues/37) · [#28](https://github.com/annkim7/autoplay-music/pull/28) |
-| M1 | electron-vite 골격, 보안 기본값, desktop CI | [#38](https://github.com/annkim7/autoplay-music/issues/38) · [#29](https://github.com/annkim7/autoplay-music/pull/29) |
-| M2a | 사이드카와 실행 전 안전장치, 가짜 명령(fakebin) | [#39](https://github.com/annkim7/autoplay-music/issues/39) · [#30](https://github.com/annkim7/autoplay-music/pull/30) |
-| M2b | 사이드카 관리자, 모드 판정, `spawnChild` | [#40](https://github.com/annkim7/autoplay-music/issues/40) · [#33](https://github.com/annkim7/autoplay-music/pull/33) |
-| M3 | 프록시·IPC·읽기 화면, 섞인 상태 읽기 전용 | [#41](https://github.com/annkim7/autoplay-music/issues/41) · [#35](https://github.com/annkim7/autoplay-music/pull/35) |
-| M4 | 편집·저장·적용, 409 확인, 적용 전 백업 | [#42](https://github.com/annkim7/autoplay-music/issues/42) · [#43](https://github.com/annkim7/autoplay-music/pull/43) |
-| M5 | 메뉴 막대, 다음 알람, 재생·정지, 앱 설정 | [#45](https://github.com/annkim7/autoplay-music/issues/45) · [#46](https://github.com/annkim7/autoplay-music/pull/46) |
-| M6 | Playwright E2E(sandbox), CI 정리 | [#57](https://github.com/annkim7/autoplay-music/issues/57) · [#58](https://github.com/annkim7/autoplay-music/pull/58) |
-| M6b | 로컬 패키징(.app), 실기기 확인 | [#60](https://github.com/annkim7/autoplay-music/issues/60) · [#61](https://github.com/annkim7/autoplay-music/pull/61) |
-| M7 | `.dmg`, 앱 아이콘, v5.0 릴리스 | [#62](https://github.com/annkim7/autoplay-music/issues/62) · [#63](https://github.com/annkim7/autoplay-music/pull/63) |
-| 디자인 | 포스터 화면(P8·P10), 설정 패널 | [#65](https://github.com/annkim7/autoplay-music/issues/65) · [#66](https://github.com/annkim7/autoplay-music/pull/66), [#67](https://github.com/annkim7/autoplay-music/issues/67) · [#68](https://github.com/annkim7/autoplay-music/pull/68) |
+| M0 | ADR 3개, 안전 규칙 S1~S24, 앱 이름·번들 ID | [#37](https://github.com/annkim7/autoplay-music/issues/37) · PR [#28](https://github.com/annkim7/autoplay-music/pull/28) |
+| M1 | electron-vite 골격, 보안 기본값, desktop CI | [#38](https://github.com/annkim7/autoplay-music/issues/38) · PR [#29](https://github.com/annkim7/autoplay-music/pull/29) |
+| M2a | 사이드카와 실행 전 안전장치, 가짜 명령(fakebin) | [#39](https://github.com/annkim7/autoplay-music/issues/39) · PR [#30](https://github.com/annkim7/autoplay-music/pull/30), [#31](https://github.com/annkim7/autoplay-music/pull/31), [#32](https://github.com/annkim7/autoplay-music/pull/32) |
+| M2b | 사이드카 관리자, 모드 판정, `spawnChild` | [#40](https://github.com/annkim7/autoplay-music/issues/40) · PR [#33](https://github.com/annkim7/autoplay-music/pull/33), [#34](https://github.com/annkim7/autoplay-music/pull/34) |
+| M3 | 프록시·IPC·읽기 화면, 섞인 상태 읽기 전용 | [#41](https://github.com/annkim7/autoplay-music/issues/41) · PR [#35](https://github.com/annkim7/autoplay-music/pull/35), [#36](https://github.com/annkim7/autoplay-music/pull/36) |
+| M4 | 편집·저장·적용, 409 확인, 적용 전 백업 | [#42](https://github.com/annkim7/autoplay-music/issues/42) · PR [#43](https://github.com/annkim7/autoplay-music/pull/43), [#44](https://github.com/annkim7/autoplay-music/pull/44) |
+| M5 | 메뉴 막대, 다음 알람, 재생·정지, 앱 설정 | [#45](https://github.com/annkim7/autoplay-music/issues/45) · PR [#46](https://github.com/annkim7/autoplay-music/pull/46), [#49](https://github.com/annkim7/autoplay-music/pull/49) |
+| M6 | Playwright E2E(sandbox), CI 정리 | [#57](https://github.com/annkim7/autoplay-music/issues/57) · PR [#58](https://github.com/annkim7/autoplay-music/pull/58), [#59](https://github.com/annkim7/autoplay-music/pull/59) |
+| M6b | 로컬 패키징(.app), 실기기 확인 | [#60](https://github.com/annkim7/autoplay-music/issues/60) · PR [#61](https://github.com/annkim7/autoplay-music/pull/61) |
+| M7 | `.dmg`, 앱 아이콘, v5.0 릴리스 | [#62](https://github.com/annkim7/autoplay-music/issues/62) · PR [#63](https://github.com/annkim7/autoplay-music/pull/63) |
+| 디자인 | 포스터 화면(P8·P10), 설정 패널 | [#65](https://github.com/annkim7/autoplay-music/issues/65) · PR [#66](https://github.com/annkim7/autoplay-music/pull/66), [#67](https://github.com/annkim7/autoplay-music/issues/67) · PR [#68](https://github.com/annkim7/autoplay-music/pull/68) |
 | M8 | 이 문서, README, 스크린샷 | [#64](https://github.com/annkim7/autoplay-music/issues/64) |
 
 디자인(#65·#67)은 v5.0 릴리스 뒤에 들어갔습니다. 그래서 [v5.0 릴리스](https://github.com/annkim7/autoplay-music/releases/tag/v5.0)의 dmg는 디자인 전 화면이고, README의 스크린샷은 `main` 기준입니다.

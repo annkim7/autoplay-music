@@ -27,7 +27,7 @@
 
 ## 데스크톱 앱 Autoplay Jazz (v5)
 
-설정 화면과 메뉴 막대(트레이)를 갖춘 Mac 앱입니다. Electron + React(TypeScript)로 만들었고, 기존 `jazz_settings.py`를 그대로 사이드카로 감싸서 씁니다. 알람을 실제로 예약하는 방식(launchd·pmset·`jazz.sh`)은 v4.0과 같습니다. 만든 과정과 12/4 사고 사후 검토는 [05 문서](docs/05-v5-electron.md)에 있습니다.
+설정 화면과 메뉴 막대(트레이)를 갖춘 Mac 앱입니다. Electron + React(TypeScript)로 만들었고, 기존 `jazz_settings.py`를 고치지 않고, 앱이 따로 띄우는 설정 서버(사이드카)로 감싸서 씁니다. 알람을 실제로 예약하는 방식(launchd·pmset·`jazz.sh`)은 v4.0과 같습니다. 만든 과정과 12/4 사고 사후 검토는 [05 문서](docs/05-v5-electron.md)에 있습니다.
 
 <!-- M8-SCREENSHOTS -->
 
@@ -40,14 +40,14 @@
 - **앱 설정:** 로그인 시 자동 실행, 창 없이 시작, 메뉴 막대에 다음 알람 시각 표시(모두 기본 꺼짐), 화면 모드(시스템·라이트·다크).
 
 **설치**
-1. 먼저 아래 [설치 (macOS)](#설치-macos)대로 `~/scripts`에 받아 둡니다. 앱은 이 폴더(지금 launchd 예약이 가리키는 `jazz.sh`의 폴더, 예약이 없으면 `~/scripts`)에 연결하고, 파일을 설치하거나 복사하지 않습니다. `jazz_settings.py`·`jazz.sh`가 없으면 설정 서버를 띄우지 않고 그 사실을 알려 줍니다.
+1. 먼저 아래 [설치 (macOS)](#설치-macos)대로 `~/scripts`에 받아 둡니다. 앱은 이 폴더(지금 launchd 예약이 가리키는 `jazz.sh`의 폴더, 예약이 없으면 `~/scripts`)에 연결하고, 파일을 설치하거나 복사하지 않습니다. `jazz_settings.py`·`jazz.sh`가 없으면 설정 서버를 띄우지 않고 그 사실을 알려 줍니다. 예약이 여러 폴더를 가리키는 "섞인 상태"면 적용할 수 없게 읽기 전용으로 엽니다(안전 규칙 S16).
 2. [Releases](https://github.com/annkim7/autoplay-music/releases)에서 `Autoplay-Jazz-<버전>-arm64.dmg`를 받아 열고, **Autoplay Jazz**를 응용 프로그램 폴더로 끌어 넣습니다.
 3. **Apple Silicon(M1 이후) Mac 전용**입니다. Python은 들어 있지 않고 시스템 `/usr/bin/python3`를 씁니다.
 4. **ad-hoc 서명**(Apple 공증 없음)이라 같은 Mac에서 쓰는 데모용입니다. <!-- M8-GATEKEEPER -->처음 열 때 Gatekeeper 경고가 뜨면 시스템 설정 › 개인정보 보호 및 보안에서 "그래도 열기"를 누릅니다.
 
 **안전 설계** (자세히: [05 문서](docs/05-v5-electron.md#v5에서-구조로-막은-것), [안전 규칙](docs/desktop/safety-rules.md))
-- 세 가지 모드: `sandbox`(개발·테스트, 가짜 홈과 가짜 `launchctl`·`pmset`·`osascript`), `live-readonly`(읽기만), `live`(패키징된 앱에서만)
-- 실제 예약은 **"적용"에서만** 바뀝니다. 사이드카는 실행 전에 홈·명령 경로·사용자 이름을 검사하고, 어긋나면 서버를 띄우지 않습니다.
+- 세 가지 모드: `sandbox`(개발·테스트, 가짜 홈과 가짜 `launchctl`·`pmset`·`osascript`), `live-readonly`(저장·적용·재생·정지를 막음), `live`(패키징된 앱에서만)
+- 실제 예약은 **"적용"에서만** 바뀝니다. sandbox에서는 사이드카가 기존 모듈을 불러오기 전에 홈·명령 경로·사용자 이름을 검사하고, 어긋나면 서버를 띄우지 않습니다(S10).
 - 패키지에 가짜 명령·개발용 홈·테스트 파일이 들어가지 않는지 `npm run inspect:package`로 검사합니다.
 - v5 작업 동안 기존 알람 파일(`jazz_settings.py`·`jazz_settings.html`·`jazz_app.py`)은 바뀌지 않았습니다. `jazz.sh`는 따로 승인한 [#47](https://github.com/annkim7/autoplay-music/issues/47)만 바뀌었습니다([확인 명령](docs/05-v5-electron.md#기존-알람-코드는-바뀌지-않았다)).
 
@@ -145,6 +145,8 @@ python3 -m venv .venv                          # Homebrew Python 3.13에서 확�
 - **기존 예약 주의:** 적용하면 이 `jazz.sh`를 실행하는 다른 LaunchAgent(예: 예전 버전의 `com.user.jazz`)를 레포 폴더에 `launchagent_backup_<파일이름>`으로 백업한 뒤 제거합니다.
 
 #### 복사본 폴더에서 적용할 때 (경고·확인)
+
+> 이 절은 브라우저·pywebview 방식 기준입니다. v5 앱은 섞인 상태면 확인 후 적용 대신 읽기 전용으로 엽니다([데스크톱 앱](#데스크톱-앱-autoplay-jazz-v5)).
 
 설정 서버는 **자기 폴더**의 `alarms.json`·`jazz.sh`를 씁니다. 그래서 개발용 worktree나 다른 곳에 받은 복사본에서 화면을 열면 실제 설정 대신 그 폴더의 설정(없으면 기본값)이 보입니다. 이 상태에서 적용하면 실제 알람 예약이 그 폴더 기준으로 다시 쓰이고, 그 폴더 설정에 없는 알람 예약은 삭제됩니다.
 이를 막기 위해 서버는 다음과 같이 **실제 설치 위치**를 정하고, 자기 폴더와 비교합니다.
@@ -262,7 +264,7 @@ bash -n jazz.sh && python3 -m py_compile jazz_settings.py jazz_app.py && bash -n
 | **v3.2 실기기 검증** | 요일 지정 pmset 출력이 `Some days`, 영상 요소가 늦게 생기면 음소거 시작을 건너뜀 | 실제 출력 기준 비교, 영상 대기 루프 | [#15](https://github.com/annkim7/autoplay-music/issues/15) · [#20](https://github.com/annkim7/autoplay-music/pull/20) [#22](https://github.com/annkim7/autoplay-music/pull/22) |
 | **v4.0 데스크톱 앱** | 설정 화면을 앱 창으로 열고 싶었음. 복사본에서 적용하면 실제 예약이 덮어쓰임 | pywebview 데스크톱 창, 복사본 적용 전 경고·확인 | [#24](https://github.com/annkim7/autoplay-music/issues/24) · [PR #25](https://github.com/annkim7/autoplay-music/pull/25) [#23](https://github.com/annkim7/autoplay-music/pull/23) |
 | **v5.0 Electron 앱** | pywebview 창은 Dock에 Python 아이콘·터미널 창. 12/4 사고: 확인 창은 자동화보다 늦음 | Electron + 사이드카, 3모드·import 전 안전장치·자동 백업, 메뉴 막대, dmg | [05-v5-electron](docs/05-v5-electron.md) · [#27](https://github.com/annkim7/autoplay-music/issues/27) (M0~M8) |
-| **최종 디자인** | 앱 화면을 디자인 시안(포스터·설정 패널)으로 | 화면만 교체, 기능·안전 장치는 그대로 | [#65](https://github.com/annkim7/autoplay-music/issues/65) [#67](https://github.com/annkim7/autoplay-music/issues/67) |
+| **최종 디자인** | 앱 화면을 디자인 시안(포스터·설정 패널)으로 | 화면을 바꾸고 화면 모드·⌘S 저장을 더함. 안전 장치는 그대로 | [#65](https://github.com/annkim7/autoplay-music/issues/65) [#67](https://github.com/annkim7/autoplay-music/issues/67) |
 
 버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` → `v3.1` → `v3.2` → `v4.0` → `v5.0` (노트 원문: [release-notes/](release-notes/))
 
@@ -294,13 +296,15 @@ launchd는 Mac이 잠든 사이 놓친 예약을 깨어난 직후 실행합니�
 
 **6. 실제 시스템을 건드리는 경로가 "환경"으로 정해질 때** ([ADR-0002](docs/adr/0002-data-dir-and-safety-rules.md))
 `jazz_settings.py`가 plist를 쓰는 폴더는 import 시점의 `HOME`, `launchctl`·`pmset`은 실행 시점의 `PATH`, 예약 이름은 사용자 이름으로 정해집니다. 개발용 복사본에서 적용 한 번으로 실제 예약이 바뀐 12/4 사고의 원인입니다.
-→ v5 사이드카는 기존 모듈을 import하기 **전에** 이 세 가지를 검사하고, 자식 프로세스에는 모드별 환경만 명시적으로 넘깁니다(`process.env`를 물려주지 않음).
+→ v5 사이드카는 sandbox에서 기존 모듈을 import하기 **전에** 이 세 가지를 검사하고(S10), 자식 프로세스에는 모드별 환경만 명시적으로 넘깁니다(`process.env`를 물려주지 않음).
 
 **7. 패키징하면 사이드카를 못 읽는 문제** ([#60](https://github.com/annkim7/autoplay-music/issues/60))
 Electron은 앱 코드를 `app.asar`로 묶는데, 시스템 Python은 asar 안의 `sidecar.py`를 읽지 못합니다. 보안 스위치(Fuse `OnlyLoadAppFromAsar`) 때문에 asar를 끌 수도 없었습니다.
 → `sidecar.py`만 asar 밖 `Contents/Resources/python/`에 두고, 패키지 검사가 그 폴더에 `sidecar.py` 하나만 있는지 확인합니다.
 
 ## AI 협업 방식 (요약)
+
+v1~v3의 흐름입니다(v4부터는 아래 Paseo 흐름).
 
 ```mermaid
 flowchart LR
@@ -315,7 +319,7 @@ flowchart LR
 - **AI가 쓴 결과물은 로그로 확인했습니다.** 검수 지적은 모두 실행 로그로 재확인한 뒤에 반영했습니다. 구현 쪽의 원인 추정(탭 id가 정수 범위를 넘는다는 가설) 중 하나는 실제 id 값으로 반박되었습니다.
 - **검수를 받기 쉬운 문서를 요구했습니다.** 테스트 표에서 "✅ 통과"와 "❌ 미검증(실기기 필요)"을 구분하게 했고, 그 경계가 곧 검수 범위가 되었습니다.
 
-- **v4부터는 Paseo에서 Claude(계획·구현)와 Cursor(리뷰)를 나눠 띄웠습니다.** 마일스톤마다 이슈 댓글로 계획 → 리뷰 → 반영을 거치고, 결정(D1~Dn)은 내가 승인한 뒤에만 구현했습니다. AI는 실제 `~/scripts`·launchd·pmset에서 아무것도 실행하지 않았고, 실제 적용은 내가 백업한 뒤 직접 했습니다. v5에서 고른 10건 중 7건을 리뷰가, 1건을 내가 실기기에서 잡았습니다([v5 기록](docs/ai-collaboration.md#ai가-틀린-것과-누가-잡았나-v5)).
+- **v4부터는 Paseo에서 Claude(계획·구현)와 Cursor(리뷰)를 나눠 띄웠습니다.** 마일스톤마다 이슈 댓글로 계획 → 리뷰 → 반영을 거치고, 결정(D1~Dn)은 내가 승인한 뒤에만 구현했습니다. 실제 적용, 전후 스냅숏, 릴리스 스크립트 실행은 내가 백업한 뒤 직접 했습니다. 대표 사례 10건 중 7건은 Cursor 리뷰가, 1건은 내가 실기기에서 잡았습니다([v5 기록](docs/ai-collaboration.md#ai가-틀린-것과-누가-잡았나-v5)).
 
 자세한 내용: [docs/ai-collaboration.md](docs/ai-collaboration.md) · 검수 원문: [docs/review/](docs/review/2026-11-24-review-v2.1.md)
 
@@ -331,4 +335,4 @@ flowchart LR
 
 - **커밋 이력:** 작업할 때 남긴 백업 파일(`jazz.sh.bak` ~ `.prev7`)과 실행 로그 시각을 맞춰 재구성했습니다. 파일럿 원본은 줄바꿈이 사라진 채 백업되어 있어 줄바꿈만 복원했습니다.
 - **이슈:** v0~v2.1 이슈는 로그와 커밋을 근거로 사후에 작성했습니다(`retro` 라벨). v3 이슈는 외부 검수 보고서의 항목입니다.
-- **개인정보:** 개인 경로와 사용자 이름은 공개용으로 바꿨습니다.
+- **개인정보:** v3까지 정리할 때 개인 경로와 사용자 이름을 공개용으로 바꿨습니다. 이후 작업에 남은 것은 공개 전에 다시 점검합니다([#64](https://github.com/annkim7/autoplay-music/issues/64)).
