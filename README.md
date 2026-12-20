@@ -1,15 +1,15 @@
 # 🎷 jazz-alarm — macOS 재즈 알람 자동화
 
 매일 정해진 시각에 Brave에서 YouTube 재즈를 찾아 재생하고, 정해진 시각에 끄는 개인 자동화 도구입니다.
-`bash` + AppleScript + `launchd` + `pmset`으로 동작하고, 설정은 로컬 웹 화면에서 바꿉니다.
+`bash` + AppleScript + `launchd` + `pmset`으로 동작하고, 설정은 Mac 앱 **Autoplay Jazz**(v5, Electron) 또는 로컬 웹 화면에서 바꿉니다.
 
 이 레포는 **완성된 도구**보다 **만들어진 과정**을 보여 주려고 정리했습니다.
 한 줄짜리 파일럿 스크립트가 실행 로그를 근거로 개선되고, **구현 AI와 검수 AI를 분리한 협업**으로 실제 Mac에서만 드러나는 버그까지 잡아 가는 과정이 커밋, 이슈, PR에 그대로 남아 있습니다.
 
-<p align="center"><img src="docs/images/settings.png" width="560" alt="설정 화면"></p>
-<p align="center"><sub>설정 화면. 알람마다 시작·종료 시간, 요일, 검색어, 볼륨, Mac 깨우기를 정함 (예시 데이터로 렌더링)</sub></p>
+<p align="center"><img src="docs/images/v5/poster-light.jpg" width="720" alt="Autoplay Jazz 앱의 알람 화면"></p>
+<p align="center"><sub>v5 데스크톱 앱 Autoplay Jazz. 알람마다 시작·종료 시각, 요일, 검색어를 정함 (개발용 sandbox의 예제 데이터)</sub></p>
 
-**목차:** [한눈에 보기](#한눈에-보기) · [설치](#설치-macos) · [사용법](#사용법) · [파일 구성](#파일-구성) · [테스트](#테스트) · [진행 과정](#진행-과정) · [기술적으로 흥미로웠던 문제](#기술적으로-흥미로웠던-문제) · [AI 협업 방식](#ai-협업-방식-요약) · [한계](#한계와-다음-할-일)
+**목차:** [한눈에 보기](#한눈에-보기) · [데스크톱 앱](#데스크톱-앱-autoplay-jazz-v5) · [설치](#설치-macos) · [사용법](#사용법) · [파일 구성](#파일-구성) · [테스트](#테스트) · [진행 과정](#진행-과정) · [기술적으로 흥미로웠던 문제](#기술적으로-흥미로웠던-문제) · [AI 협업 방식](#ai-협업-방식-요약) · [한계](#한계와-다음-할-일)
 
 ---
 
@@ -18,10 +18,47 @@
 | | |
 |---|---|
 | **문제** | 아침마다 직접 음악을 트는 일을 자동화하고 싶었음. 이후 저녁 수면용 알람, 설정 화면 요구가 추가됨 |
-| **기술** | Bash(macOS 3.2 호환), AppleScript, launchd, pmset, Python 표준 라이브러리 HTTP 서버, Vanilla JS, (선택) pywebview 데스크톱 창 |
-| **기간** | 2026-11-01 파일럿 → 11-24 v3 (실사용 23일분 로그 기반) |
-| **역할 분담** | 나: 요구사항·판단·실기기 테스트·리뷰 조율 / Claude: 구현·문서 / 검수 AI: 독립 리뷰 ([자세히](docs/ai-collaboration.md)) |
-| **테스트** | `jazz.sh` 시나리오 15개(검사 35개) + 설정 서버 단위·통합 테스트 52개 + 데스크톱 앱 진입점 테스트 19개(pywebview 미설치 시 3개 건너뜀). CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행 |
+| **기술** | Bash(macOS 3.2 호환), AppleScript, launchd, pmset, Python 표준 라이브러리 HTTP 서버, Vanilla JS / v5 앱: Electron, React(TypeScript), Vitest, Playwright |
+| **기간** | 2026-11-01 파일럿 → 11-24 v3 (실사용 23일분 로그 기반) → 12-04 v4 → 12-18 v5 Electron 앱 |
+| **역할 분담** | 나: 요구사항·판단·실기기 테스트·리뷰 조율 / Claude: 구현·문서 / 검수 AI: 독립 리뷰. v4부터는 Claude(계획·구현)와 Cursor(리뷰)를 나눔 ([자세히](docs/ai-collaboration.md)) |
+| **테스트** | `jazz.sh` 시나리오 15개(검사 35개) + 설정 서버 단위·통합 테스트 52개 + 데스크톱 앱 진입점 테스트 19개(pywebview 미설치 시 3개 건너뜀). CI에서 Ubuntu와 **macOS(bash 3.2)** 모두 실행. v5 앱은 Vitest 994개(M7 시점)와 Playwright E2E를 따로 실행([desktop/README.md](desktop/README.md)) |
+
+---
+
+## 데스크톱 앱 Autoplay Jazz (v5)
+
+설정 화면과 메뉴 막대(트레이)를 갖춘 Mac 앱입니다. Electron + React(TypeScript)로 만들었고, 기존 `jazz_settings.py`를 고치지 않고, 앱이 따로 띄우는 설정 서버(사이드카)로 감싸서 씁니다. 알람을 실제로 예약하는 방식(launchd·pmset·`jazz.sh`)은 v4.0과 같습니다. 만든 과정과 12/4 사고 사후 검토는 [05 문서](docs/05-v5-electron.md)에 있습니다.
+
+<p align="center">
+  <img src="docs/images/v5/poster-dark.jpg" width="49%" alt="다크 모드 알람 화면">
+  <img src="docs/images/v5/panel.jpg" width="49%" alt="설정 패널 알람 탭">
+</p>
+<p align="center"><sub>왼쪽: 다크 모드. 오른쪽: 설정 패널(볼륨·Mac 깨우기·재생 테스트). 위쪽 "개발용 sandbox" 안내는 테스트 모드에서만 보입니다.</sub></p>
+
+<p align="center"><img src="docs/images/v5/demo.gif" width="720" alt="시작 시각을 5분 늦추고 적용하는 데모"></p>
+<p align="center"><sub>데모(10초): 시작 시각 +5분 → 적용 → 적용 결과(예약 등록)와 "적용됨" 표시. sandbox라 실제 예약은 바뀌지 않습니다.</sub></p>
+
+> 화면은 `main` 기준입니다. 이 디자인([#65](https://github.com/annkim7/autoplay-music/issues/65)·[#67](https://github.com/annkim7/autoplay-music/issues/67))은 v5.0 릴리스 뒤에 들어가서, [v5.0 dmg](https://github.com/annkim7/autoplay-music/releases/tag/v5.0)는 이전 화면입니다.
+
+**할 수 있는 일**
+- **알람 편집:** 포스터 화면에서 시각·요일·검색어를 바꾸고, 오른쪽 설정 패널에서 볼륨·Mac 깨우기·켜고 끄기를 정합니다. 화면에는 초안과 적용된 설정이 구분되어 보입니다.
+- **적용:** 적용 직전에 자동 백업을 만듭니다(최근 20개). 사라지는 예약이 있거나 복사본 폴더에서 적용하려 하면 Mac 기본 확인 창으로 먼저 묻습니다.
+- **메뉴 막대:** 다음 알람 시각, 재생 테스트·정지, 설정 열기. 창을 닫으면 Dock 아이콘이 사라지고 메뉴 막대에 남습니다.
+- **앱 설정:** 로그인 시 자동 실행, 창 없이 시작, 메뉴 막대에 다음 알람 시각 표시(모두 기본 꺼짐), 화면 모드(시스템·라이트·다크).
+
+**설치**
+1. 먼저 아래 [설치 (macOS)](#설치-macos)대로 `~/scripts`에 받아 둡니다. 앱은 이 폴더(지금 launchd 예약이 가리키는 `jazz.sh`의 폴더, 예약이 없으면 `~/scripts`)에 연결하고, 파일을 설치하거나 복사하지 않습니다. `jazz_settings.py`·`jazz.sh`가 없으면 설정 서버를 띄우지 않고 그 사실을 알려 줍니다. 예약이 여러 폴더를 가리키는 "섞인 상태"면 적용할 수 없게 읽기 전용으로 엽니다(안전 규칙 S16).
+2. [Releases](https://github.com/annkim7/autoplay-music/releases)에서 `Autoplay-Jazz-<버전>-arm64.dmg`를 받아 열고, **Autoplay Jazz**를 응용 프로그램 폴더로 끌어 넣습니다.
+3. **Apple Silicon(M1 이후) Mac 전용**입니다. Python은 들어 있지 않고 시스템 `/usr/bin/python3`를 씁니다.
+4. **ad-hoc 서명**(Apple 공증 없음)이라 같은 Mac에서 쓰는 데모용입니다. 처음 열면 "'Autoplay Jazz'을(를) 열지 않음" 경고가 뜨고 버튼은 **완료**뿐입니다. 완료를 누른 뒤 **시스템 설정 › 개인정보 보호 및 보안** 맨 아래 "Mac을 보호하기 위해 'Autoplay Jazz'을(를) 차단했습니다." 옆의 **그래도 열기**를 누르고, 한 번 더 뜨는 확인 창에서 **그래도 열기**를 누릅니다. (macOS 27.3, v5.0 dmg로 확인)
+
+**안전 설계** (자세히: [05 문서](docs/05-v5-electron.md#v5에서-구조로-막은-것), [안전 규칙](docs/desktop/safety-rules.md))
+- 세 가지 모드: `sandbox`(개발·테스트, 가짜 홈과 가짜 `launchctl`·`pmset`·`osascript`), `live-readonly`(저장·적용·재생·정지를 막음), `live`(패키징된 앱에서만)
+- 실제 예약은 **"적용"에서만** 바뀝니다. sandbox에서는 사이드카가 기존 모듈을 불러오기 전에 홈·명령 경로·사용자 이름을 검사하고, 어긋나면 서버를 띄우지 않습니다(S10).
+- 패키지에 가짜 명령·개발용 홈·테스트 파일이 들어가지 않는지 `npm run inspect:package`로 검사합니다.
+- v5 작업 동안 기존 알람 파일(`jazz_settings.py`·`jazz_settings.html`·`jazz_app.py`)은 바뀌지 않았습니다. `jazz.sh`는 따로 승인한 [#47](https://github.com/annkim7/autoplay-music/issues/47)만 바뀌었습니다([확인 명령](docs/05-v5-electron.md#기존-알람-코드는-바뀌지-않았다)).
+
+개발·테스트 방법: [desktop/README.md](desktop/README.md)
 
 ---
 
@@ -31,7 +68,7 @@
 
 - **macOS** — 설정 서버는 macOS가 아니면 "macOS 전용입니다."를 출력하고 종료합니다.
 - **Brave Browser** — 메뉴에서 **보기 > 개발자 > Apple Events의 자바스크립트 허용**을 켭니다. `jazz.sh`가 AppleScript로 탭 안에서 JavaScript를 실행하기 때문입니다.
-- **`/usr/bin/python3`** — `jazz_settings.command`가 이 경로의 python3를 사용합니다. 없으면 `xcode-select --install`로 설치합니다. 표준 라이브러리만 쓰므로 `pip install`은 필요 없습니다. (선택 기능인 [데스크톱 앱 창](#데스크톱-앱-창으로-열기-선택)만 가상환경과 pywebview가 필요합니다.)
+- **`/usr/bin/python3`** — `jazz_settings.command`가 이 경로의 python3를 사용합니다. 없으면 `xcode-select --install`로 설치합니다. 표준 라이브러리만 쓰므로 `pip install`은 필요 없습니다. (구 방식인 [pywebview 창](#구-방식-v40-pywebview)만 가상환경과 pywebview가 필요합니다.)
 - **자동화(Automation) 권한** — `jazz.sh`는 AppleScript(`osascript`)로 Brave를 제어합니다. 처음 Mac에서 실행하면 macOS가 Brave 제어를 허용할지 묻거나 막는 경우가 많습니다. 재생이 안 되거나 `jazz.log`에 `탭 만들기 실패: …`가 보이면 **시스템 설정 > 개인정보 보호 및 보안 > 자동화**에서 Brave 제어를 요청한 앱(터미널, python3, bash 등)에 Brave가 허용되어 있는지 확인하세요.
 
 ### 받기
@@ -62,7 +99,12 @@ python3 jazz_settings.py
 - 이미 실행 중이면 새로 띄우지 않고 기존 화면만 엽니다. 포트 8765를 다른 프로그램이 쓰고 있으면 안내 문구를 출력하고 종료합니다.
 - 터미널 창을 닫거나 `Ctrl+C`를 누르면 **설정 서버만** 꺼집니다. 이미 적용한 알람은 launchd가 실행하므로 서버 없이도 울립니다.
 
-#### 데스크톱 앱 창으로 열기 (선택)
+#### 구 방식 (v4.0 pywebview)
+
+<p align="center"><img src="docs/images/settings.png" width="480" alt="v1~v4 설정 화면"></p>
+<p align="center"><sub>v1~v4의 설정 화면(브라우저·pywebview 공통, 예시 데이터)</sub></p>
+
+> v5부터는 [Autoplay Jazz 앱](#데스크톱-앱-autoplay-jazz-v5)을 쓰세요. 아래 pywebview 창은 v4.0 방식으로 남겨 둔 것이고, 정리 여부는 나중에 판단합니다([decisions.md Q3](docs/desktop/decisions.md#열린-질문-q1q9)).
 
 브라우저 탭 대신 별도의 Mac 앱 창([pywebview](https://pywebview.flowrl.com/))에 같은 설정 화면을 띄울 수 있습니다. 화면과 기능(조회·저장·적용·재생/종료 테스트)은 브라우저 방식과 같습니다.
 
@@ -114,6 +156,8 @@ python3 -m venv .venv                          # Homebrew Python 3.13에서 확�
 
 #### 복사본 폴더에서 적용할 때 (경고·확인)
 
+> 이 절은 브라우저·pywebview 방식 기준입니다. v5 앱은 섞인 상태면 확인 후 적용 대신 읽기 전용으로 엽니다([데스크톱 앱](#데스크톱-앱-autoplay-jazz-v5)).
+
 설정 서버는 **자기 폴더**의 `alarms.json`·`jazz.sh`를 씁니다. 그래서 개발용 worktree나 다른 곳에 받은 복사본에서 화면을 열면 실제 설정 대신 그 폴더의 설정(없으면 기본값)이 보입니다. 이 상태에서 적용하면 실제 알람 예약이 그 폴더 기준으로 다시 쓰이고, 그 폴더 설정에 없는 알람 예약은 삭제됩니다.
 이를 막기 위해 서버는 다음과 같이 **실제 설치 위치**를 정하고, 자기 폴더와 비교합니다.
 
@@ -154,14 +198,16 @@ python3 -m venv .venv                          # Homebrew Python 3.13에서 확�
 | [`jazz_settings.py`](jazz_settings.py) | `127.0.0.1:8765` 로컬 설정 서버(Python 표준 라이브러리). 입력 검증 → 저장/적용 → launchd·pmset 등록. |
 | [`jazz_settings.html`](jazz_settings.html) | 설정 화면(Vanilla JS). 서버 API만 호출하며, 서버가 실행마다 바뀌는 토큰을 넣어 전달합니다. |
 | [`jazz_settings.command`](jazz_settings.command) | 더블클릭 실행기. 레포 폴더로 이동해 `/usr/bin/python3 jazz_settings.py`를 실행합니다. |
-| [`jazz_app.py`](jazz_app.py) | (선택) 데스크톱 앱 진입점. 같은 설정 서버를 띄우거나 재사용하고 pywebview 창에 표시합니다. |
-| [`jazz_app.command`](jazz_app.command) | (선택) 앱 더블클릭 실행기. 레포 폴더의 `.venv/bin/python jazz_app.py`를 실행합니다. |
-| [`requirements-app.txt`](requirements-app.txt) | 데스크톱 앱 전용 의존성(pywebview). 브라우저 방식에는 필요 없습니다. |
+| [`jazz_app.py`](jazz_app.py) | (구 방식) pywebview 앱 진입점. 같은 설정 서버를 띄우거나 재사용하고 pywebview 창에 표시합니다. |
+| [`jazz_app.command`](jazz_app.command) | (구 방식) 앱 더블클릭 실행기. 레포 폴더의 `.venv/bin/python jazz_app.py`를 실행합니다. |
+| [`requirements-app.txt`](requirements-app.txt) | pywebview 앱(구 방식) 전용 의존성. 브라우저 방식에는 필요 없습니다. |
 | [`alarms.example.json`](alarms.example.json) | `alarms.json` 형식 예시(아침 알람 + 자정을 넘기는 수면 알람). 서버가 자동으로 읽지는 않으며, `alarms.json`이 없으면 서버는 아침 알람 하나만 있는 기본값을 보여 줍니다. 예시로 시작하려면 `cp alarms.example.json alarms.json` 후 설정 화면을 여세요. |
 | [`tests/`](tests/) | `test_jazz.sh`(jazz.sh 시나리오), `test_settings.py`(설정 서버 단위·통합), `test_app.py`(앱 진입점, pywebview 없이 가짜 창으로), `fakebin/`(가짜 `osascript`·`date`·`sleep`·`caffeinate`) |
-| [`docs/`](docs/) | 단계별 기록(`01`~`04`), [아키텍처](docs/architecture.md), [AI 협업](docs/ai-collaboration.md), [검수 원문](docs/review/), [로그 근거](docs/evidence/log-excerpts.md), 스크린샷(`images/`) |
-| [`release-notes/`](release-notes/) | 버전별 릴리스 노트 `v0.1.md` ~ `v4.0.md`, 그리고 태그·GitHub 릴리스를 만드는 `create-releases.sh`(관리자용, `gh` 로그인 필요, 원본 레포 대상) |
+| [`desktop/`](desktop/) | v5 Electron 앱 Autoplay Jazz: `src/`(main·preload·renderer), `python/sidecar.py`(기존 `jazz_settings.py`를 감싸는 사이드카), 테스트·E2E·패키징 설정. 자세히: [desktop/README.md](desktop/README.md) |
+| [`docs/`](docs/) | 단계별 기록(`01`~`05`), [ADR](docs/adr/README.md), [데스크톱 앱 결정·안전 규칙](docs/desktop/), [아키텍처](docs/architecture.md), [AI 협업](docs/ai-collaboration.md), [검수 원문](docs/review/), [로그 근거](docs/evidence/log-excerpts.md), 스크린샷(`images/`) |
+| [`release-notes/`](release-notes/) | 버전별 릴리스 노트 `v0.1.md` ~ `v5.0.md`, 그리고 태그·GitHub 릴리스를 만드는 `create-releases.sh`(관리자용, `gh` 로그인 필요, 원본 레포 대상) |
 | [`.github/workflows/test.yml`](.github/workflows/test.yml) | push·PR마다 Ubuntu와 macOS에서 테스트와 문법 검사 실행 |
+| [`.github/workflows/desktop.yml`](.github/workflows/desktop.yml) | v5 앱의 typecheck·lint·Vitest·사이드카 테스트·빌드, 안전 검사(기존 파일 무변경 등), `main` push에서 E2E |
 
 ### 실행하면 생기는 파일
 
@@ -227,8 +273,10 @@ bash -n jazz.sh && python3 -m py_compile jazz_settings.py jazz_app.py && bash -n
 | **v3.1 2차 검수** | 적용 도중 실패하면 부분 적용 상태로 남음, pmset 비교가 일부만 반영됨, 중단 요청 유실 | 적용 롤백, pmset 실제 값 해석, 잠금 뒤 정리 | [04-external-review](docs/04-v3-external-review.md) · [#17](https://github.com/annkim7/autoplay-music/issues/17) [#12](https://github.com/annkim7/autoplay-music/issues/12) [#19](https://github.com/annkim7/autoplay-music/issues/19) |
 | **v3.2 실기기 검증** | 요일 지정 pmset 출력이 `Some days`, 영상 요소가 늦게 생기면 음소거 시작을 건너뜀 | 실제 출력 기준 비교, 영상 대기 루프 | [#15](https://github.com/annkim7/autoplay-music/issues/15) · [#20](https://github.com/annkim7/autoplay-music/pull/20) [#22](https://github.com/annkim7/autoplay-music/pull/22) |
 | **v4.0 데스크톱 앱** | 설정 화면을 앱 창으로 열고 싶었음. 복사본에서 적용하면 실제 예약이 덮어쓰임 | pywebview 데스크톱 창, 복사본 적용 전 경고·확인 | [#24](https://github.com/annkim7/autoplay-music/issues/24) · [PR #25](https://github.com/annkim7/autoplay-music/pull/25) [#23](https://github.com/annkim7/autoplay-music/pull/23) |
+| **v5.0 Electron 앱** | pywebview 창은 Dock에 Python 아이콘·터미널 창. 12/4 사고: 확인 창은 자동화보다 늦음 | Electron + 사이드카, 3모드·import 전 안전장치·자동 백업, 메뉴 막대, dmg | [05-v5-electron](docs/05-v5-electron.md) · [#27](https://github.com/annkim7/autoplay-music/issues/27) (M0~M8) |
+| **최종 디자인** | 앱 화면을 디자인 시안(포스터·설정 패널)으로 | 화면을 바꾸고 화면 모드·⌘S 저장을 더함. 안전 장치는 그대로 | [#65](https://github.com/annkim7/autoplay-music/issues/65) [#67](https://github.com/annkim7/autoplay-music/issues/67) |
 
-버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` → `v3.1` → `v3.2` → `v4.0` (노트 원문: [release-notes/](release-notes/))
+버전별 변경 내용은 [Releases](https://github.com/annkim7/autoplay-music/releases)에서 볼 수 있습니다: `v0.1` → `v1.0` → `v2.0` → `v2.1` → `v3.0` → `v3.1` → `v3.2` → `v4.0` → `v5.0` (노트 원문: [release-notes/](release-notes/))
 
 ## 기술적으로 흥미로웠던 문제
 
@@ -256,7 +304,17 @@ launchd는 Mac이 잠든 사이 놓친 예약을 깨어난 직후 실행합니�
 - conf 파일은 `source`하지 않고 `KEY=VALUE`로 파싱(코드 주입 방지)
 - 저장은 원자적으로(`os.replace`), 저장과 적용 분리
 
+**6. 실제 시스템을 건드리는 경로가 "환경"으로 정해질 때** ([ADR-0002](docs/adr/0002-data-dir-and-safety-rules.md))
+`jazz_settings.py`가 plist를 쓰는 폴더는 import 시점의 `HOME`, `launchctl`·`pmset`은 실행 시점의 `PATH`, 예약 이름은 사용자 이름으로 정해집니다. 개발용 복사본에서 적용 한 번으로 실제 예약이 바뀐 12/4 사고의 원인입니다.
+→ v5 사이드카는 sandbox에서 기존 모듈을 import하기 **전에** 이 세 가지를 검사하고(S10), 자식 프로세스에는 모드별 환경만 명시적으로 넘깁니다(`process.env`를 물려주지 않음).
+
+**7. 패키징하면 사이드카를 못 읽는 문제** ([#60](https://github.com/annkim7/autoplay-music/issues/60))
+Electron은 앱 코드를 `app.asar`로 묶는데, 시스템 Python은 asar 안의 `sidecar.py`를 읽지 못합니다. 보안 스위치(Fuse `OnlyLoadAppFromAsar`) 때문에 asar를 끌 수도 없었습니다.
+→ `sidecar.py`만 asar 밖 `Contents/Resources/python/`에 두고, 패키지 검사가 그 폴더에 `sidecar.py` 하나만 있는지 확인합니다.
+
 ## AI 협업 방식 (요약)
+
+v1~v3의 흐름입니다(v4부터는 아래 Paseo 흐름).
 
 ```mermaid
 flowchart LR
@@ -271,6 +329,8 @@ flowchart LR
 - **AI가 쓴 결과물은 로그로 확인했습니다.** 검수 지적은 모두 실행 로그로 재확인한 뒤에 반영했습니다. 구현 쪽의 원인 추정(탭 id가 정수 범위를 넘는다는 가설) 중 하나는 실제 id 값으로 반박되었습니다.
 - **검수를 받기 쉬운 문서를 요구했습니다.** 테스트 표에서 "✅ 통과"와 "❌ 미검증(실기기 필요)"을 구분하게 했고, 그 경계가 곧 검수 범위가 되었습니다.
 
+- **v4부터는 Paseo에서 Claude(계획·구현)와 Cursor(리뷰)를 나눠 띄웠습니다.** 마일스톤마다 이슈 댓글로 계획 → 리뷰 → 반영을 거치고, 결정(D1~Dn)은 내가 승인한 뒤에만 구현했습니다. 실제 적용, 전후 스냅숏, 릴리스 스크립트 실행은 내가 백업한 뒤 직접 했습니다. 대표 사례 10건 중 7건은 Cursor 리뷰가, 1건은 내가 실기기에서 잡았습니다([v5 기록](docs/ai-collaboration.md#ai가-틀린-것과-누가-잡았나-v5)).
+
 자세한 내용: [docs/ai-collaboration.md](docs/ai-collaboration.md) · 검수 원문: [docs/review/](docs/review/2026-11-24-review-v2.1.md)
 
 ## 한계와 다음 할 일
@@ -278,9 +338,11 @@ flowchart LR
 - pmset 반복 깨우기는 1개만 저장되므로 "Mac 깨우기"는 알람 하나만 가능합니다. → [#14](https://github.com/annkim7/autoplay-music/issues/14)
 - 같은 Mac의 다른 사용자도 `127.0.0.1:8765`에 접근할 수 있습니다(재생과 예약 변경 수준).
 - 로그 경로가 `~/scripts/jazz.log`로 고정되어 있어 레포를 다른 위치에 두면 설정 화면에서 로그를 볼 수 없습니다.
+- v5 앱은 ad-hoc 서명이라 같은 Mac에서 쓰는 데모용이고, Apple Silicon 전용입니다. Developer ID 서명·공증·자동 업데이트는 선택 단계(M9)로 남겨 두었습니다.
+- 디자인(#65·#67)이 들어간 새 릴리스는 아직 없습니다.
 
 ## 이 레포를 정리한 방법
 
 - **커밋 이력:** 작업할 때 남긴 백업 파일(`jazz.sh.bak` ~ `.prev7`)과 실행 로그 시각을 맞춰 재구성했습니다. 파일럿 원본은 줄바꿈이 사라진 채 백업되어 있어 줄바꿈만 복원했습니다.
 - **이슈:** v0~v2.1 이슈는 로그와 커밋을 근거로 사후에 작성했습니다(`retro` 라벨). v3 이슈는 외부 검수 보고서의 항목입니다.
-- **개인정보:** 개인 경로와 사용자 이름은 공개용으로 바꿨습니다.
+- **개인정보:** v3까지 정리할 때 개인 경로와 사용자 이름을 공개용으로 바꿨습니다. 이후 작업에 남은 것은 공개 전에 다시 점검합니다([#64](https://github.com/annkim7/autoplay-music/issues/64)).

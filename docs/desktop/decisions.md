@@ -16,10 +16,10 @@
 |---|---|---|---|---|---|
 | **Q1** | Apple Developer Program(연 99달러) 구매 | **결정 (보류)** | 구매를 보류합니다. **v5.0은 같은 Mac에서 쓰는 데모용 ad-hoc 서명 빌드**입니다. 외부 심사자는 설치하지 않고 README의 스크린샷·GIF·데모 영상으로 확인합니다. 공증·자동 업데이트·외부 배포는 M9(선택)에서 다룹니다 | 2026-12-07 | M9 |
 | **Q2** | Python을 앱에 번들할까 | **결정** | Python을 **번들하지 않습니다**. 앱은 시스템 Python **`/usr/bin/python3` 3.9.6 [확인]**을 사용합니다. 없으면 `xcode-select --install`을 안내합니다 | 2026-12-08 | — |
-| Q3 | pywebview 앱(`jazz_app.py`) 정리 시점 | 기본안(미결정) | v5.0에서는 README에 "구 방식"으로 표시만, 삭제 여부는 v5.1에서 판단 | — | M8 |
+| **Q3** | pywebview 앱(`jazz_app.py`) 정리 시점 | **결정** | README에 **"구 방식 (v4.0 pywebview)"**으로 표시만 하고 파일은 둡니다. 삭제 여부는 M9/v5.1에서 판단(#64 D6) | 2026-12-20 | M9 |
 | **Q4** | 로그인 시 자동 실행, Tray 전용 모드 | **결정** | 앱 설정 3개(로그인 시 자동 실행, 창 없이 시작, 메뉴 막대에 다음 알람 시각 표시)로 제공하고 **모두 기본 꺼짐**. 로그인 항목은 패키징된 앱의 `live`에서만 실제로 바꾸고 그 밖에서는 메모리에만 기록(#45 Q-M5-2, [ADR-0003](../adr/0003-tray-play-stop.md) 5절) | 2026-12-09 | M6(실제 로그인 항목 확인) |
 | **Q5** | universal(x64 포함) 빌드 | **결정** | **Apple Silicon(arm64) 전용.** universal·인텔 빌드는 만들지 않습니다(사용 기기 arm64 **[확인]**, #62 D3) | 2026-12-18 | — |
-| Q6 | 포트폴리오용으로 레포 공개 | 기본안(미결정) | 공개 전 개인 경로·로그 잔여 점검을 한 뒤 결정 | — | M8 |
+| Q6 | 포트폴리오용으로 레포 공개 | 기본안(미결정) | 공개 전 개인 경로·로그 잔여 점검을 한 뒤 결정. M8에서 점검 결과만 [#64](https://github.com/annkim7/autoplay-music/issues/64)에 남기고, 공개 여부(커밋 작성자 이메일 처리 포함)는 따로 정함(#64 D7) | — | M8 이후 |
 | **Q7** | 앱 이름과 번들 ID | **결정** | 앱 이름 **"Autoplay Jazz"**, 번들 ID **`com.annkim7.autoplayjazz`** | 2026-12-07 | — |
 | **Q8** | 적용 전 백업 위치 | **결정** | 기본안대로 `~/Library/Application Support/Autoplay Jazz/backups/<시각>/`, **최근 20개 보관** (홈 폴더의 `~/scripts.backup-…`은 택하지 않음). 패키징 전에는 `desktop/.dev-home/userData/backups/` | 2026-12-08 | — |
 | **Q9** | sandbox 사용자 이름 `jazzdev` 고정 | **결정 (동의)** | `jazzdev`로 고정 | 2026-12-07 | — |
@@ -167,12 +167,12 @@ GitHub 릴리스에서 받은 dmg 기준입니다.
 
 | 항목 | 결과 |
 |---|---|
-| 받은 dmg의 격리 속성(`xattr -l`의 `com.apple.quarantine`) | (기록) |
-| 응용 프로그램으로 옮긴 앱의 격리 속성 | (기록) |
-| 처음 열 때 경고 문구 | (기록) |
-| 열기까지 한 일(시스템 설정 › 개인정보 보호 및 보안 › 그래도 열기 등) | (기록) |
-| Control+클릭 → 열기 우회가 되는지(Q1의 [가정]) | (기록) |
-| 날짜·macOS 버전 | (기록) |
+| 받은 dmg의 격리 속성(`xattr -l`의 `com.apple.quarantine`) | 기록 안 함(경고가 떴으므로 붙어 있었던 것으로 봄) |
+| 응용 프로그램으로 옮긴 앱의 격리 속성 | 옮기지 않고 dmg 안에서 바로 엶 |
+| 처음 열 때 경고 문구 | "'Autoplay Jazz'을(를) 열지 않음" — "Apple은 'Autoplay Jazz'에 사용자의 Mac에 손상을 입히거나 사용자의 개인 정보에 침입할 수 있는 악성 코드가 없음을 확인할 수 없습니다." 버튼은 **완료**뿐(열기 버튼 없음) |
+| 열기까지 한 일(시스템 설정 › 개인정보 보호 및 보안 › 그래도 열기 등) | ① 완료 → ② 시스템 설정 › 개인정보 보호 및 보안 맨 아래 "Mac을 보호하기 위해 'Autoplay Jazz'을(를) 차단했습니다." 옆 **그래도 열기** → ③ "'Autoplay Jazz'을(를) 열겠습니까?" 창에서 **그래도 열기** |
+| Control+클릭 → 열기 우회가 되는지(Q1의 [가정]) | 확인 안 함. 첫 경고에 열기 버튼이 없어 시스템 설정을 거치는 것이 기본 경로 |
+| 날짜·macOS 버전 | 2026-12-20, macOS 27.3, GitHub 릴리스 v5.0 arm64 dmg(남경 님이 직접 열고 화면 캡처로 확인) |
 
 ### #65 결정 — 최종 디자인 적용 (2026-12-19, M7과 M8 사이)
 
@@ -219,6 +219,24 @@ GitHub 릴리스에서 받은 dmg 기준입니다.
 - **접근성:** 스위치는 `role="switch"`·`aria-checked`, 화면 모드는 `radiogroup`(화살표로 고름), 메뉴 막대 설명은 `aria-describedby`. Tab 가둠은 숨긴 탭 안 요소와 `tabindex=-1`을 뺌. 원 버튼·스위치는 `::before`로 누르는 영역 44px
 - **E2E:** `apply.spec.ts`의 알람 행 선택자를 `.alarm-card`로. 새 `e2e/settingsPanel.spec.ts`: 탭 화살표·Tab 가둠·⌘S(열림 저장 / 닫힘 무반응), 화면 모드 다크 → `nativeTheme.themeSource`·`prefers-color-scheme`·배경 `smoke-dark` → 다시 켜도 유지 → 라이트
 
+### M8 결정 (2026-12-20, #64)
+
+최종 계획은 #64 댓글(Cursor 리뷰 반영판)입니다. 남경 님 2026-12-20 17:13 KST "m8 시작합시다"로 추천안 D1~D9로 진행합니다. M7의 D1~D9와 구분해 **#64-D1~D9**로 적습니다.
+
+| # | 결정 |
+|---|---|
+| #64-D1 | 스크린샷은 남경 님이 sandbox 개발 앱(`prepare_dev_home.py --reset-data` 예제 데이터)에서 창 단위로 찍음. 패키징된 앱(live)은 쓰지 않음 |
+| #64-D2 | 데모 GIF는 남경 님이 앱 창만 녹화한 `.mov`를 변환, ≤ 5MB. 처음 안은 `ffmpeg` 설치였으나, macOS 기본 프레임워크(AVFoundation·ImageIO)만 쓰는 일회용 Swift 변환(저장소 밖)으로 바꿔 **새 도구 설치 없이** 만듦: 960px·12fps·9.6초, 1.7MB(`docs/images/v5/demo.gif`) |
+| #64-D3 | README 링크 검사는 저장소 밖 일회용 검사(Python 표준 라이브러리)로 하고 결과를 #64에 기록. 저장소에 검사 스크립트를 두지 않음 |
+| #64-D4 | README 설치 안내의 Gatekeeper 문구는 위 "Gatekeeper 결과"가 채워지면 실제 문구로 → 2026-12-20 채우고 README 반영(PR #69) |
+| #64-D5 | 아래 마일스톤 표 M8 완료 조건에 "`tests/test_jazz.sh`·`README.md`의 `v4.0..v5.0` 변경도 #47(`d3f15b3`)분"을 덧붙임(설명 보강, 판정은 기존 문구 기준) |
+| #64-D6 | Q3: "구 방식" 표시만, 삭제 여부는 M9/v5.1에서 판단 |
+| #64-D7 | Q6: 공개 전 점검 결과만 #64에 남기고 공개 여부는 따로 |
+| #64-D8 | 문서는 한국어만 |
+| #64-D9 | README 맨 위 이미지는 v5 앱 화면으로 바꾸고, v1 브라우저 화면은 "구 방식" 절 근처로 옮김 |
+
+- 스크린샷은 `main`(디자인 #65·#67 포함) 기준입니다. 디자인은 v5.0 태그 뒤라 릴리스된 v5.0 dmg는 이전 화면이고, README에 그렇게 적습니다. 새 릴리스는 M8 범위 밖입니다.
+
 ## 마일스톤 (한 단계 = PR 하나)
 
 #27 반론 댓글 3절의 갱신본입니다. M2는 리뷰 지적(🟡9)에 따라 M2a·M2b로 나눴습니다.
@@ -235,7 +253,7 @@ GitHub 릴리스에서 받은 dmg 기준입니다.
 | **M6** E2E + 실기기 | 전체 Playwright(`main` push에서만, nightly 없음. 2026-12-16 #57 D4·D9), 수동 체크리스트 이슈(#15 형식), TCC 확인 3항목 | E2E 통과. 실기기에서 `live-readonly` 확인 → **백업 후 사람이** 실제 적용(M6b: 알람 하나의 시각을 바꿔 적용 → 되돌려 다시 적용, **2회**, 2026-12-17 결정 3) → plist 4개·`pmset -g sched` 전후 비교 기록([M6b 체크리스트](m6b-device-checklist.md)). TCC: 앱 재생 시 권한 요청 주체 / launchd 알람이 전과 같이 재생 / ad-hoc 재빌드 후 다시 묻는지 | M4, M5 |
 | **M7** 패키징 | 데모용 ad-hoc `.dmg`(arm64), `extraResources`에 `sidecar.py`(fakebin 제외), 아이콘, `release-notes/v5.0.md`, `release-notes/create-releases.sh`의 `RELEASES`(`:13-22`)에 v5.0 추가와 dmg 업로드 | 앱 안에 `fakebin`·`.dev-home` 없음(`npx asar list` + `ls Resources`). `sidecar.py`가 asar 밖에 있음 **[가정 확인]**. 같은 Mac에서 설치 → `~/scripts` 감지. *(2026-12-18 #62: 확인은 `npm run inspect:package`를 dir 앱과 마운트한 dmg(`--dmg-root`)에 돌려 "결과: 통과", 설치·감지는 [M6b 체크리스트 부록](m6b-device-checklist.md#부록-m7-dmg-설치-확인). 위 "M7 결정")* | M6 |
 | **최종 디자인** (#65) | 설정 창을 P8·P10 포스터 화면으로(위 "#65 결정") | typecheck·lint·Vitest·E2E 통과, 1440×900·960×600·다크 화면 확인, CSP 그대로, `inspect:package` 통과 | M7 |
-| **M8** 포트폴리오 | README "데스크톱 앱" 절, `docs/05-v5-electron.md`(12/4 사후 검토 포함), 스크린샷·데모 GIF, `docs/ai-collaboration.md` v5 절 | README 링크 검사 통과. GIF ≤ 5MB. `v4.0..v5.0`에서 기존 알람 파일(`jazz_settings.py`·`jazz_settings.html`·`jazz_app.py`)은 변경 없음, `jazz.sh` 변경은 #47 승인분뿐, `desktop/`·`.github/`·`release-notes/`는 제외임을 명시 *(2026-12-18 #62 D9. 이전 문구: "`git diff v4.0..v5.0 -- '*.py' '*.sh' '*.html'`이 비어 있음을 명시" — M1~M6에서 데스크톱 앱·CI 스크립트·#47 `jazz.sh`가 이미 바뀌어 성립하지 않음)* | M7 |
+| **M8** 포트폴리오 | README "데스크톱 앱" 절, `docs/05-v5-electron.md`(12/4 사후 검토 포함), 스크린샷·데모 GIF, `docs/ai-collaboration.md` v5 절 | README 링크 검사 통과. GIF ≤ 5MB. `v4.0..v5.0`에서 기존 알람 파일(`jazz_settings.py`·`jazz_settings.html`·`jazz_app.py`)은 변경 없음, `jazz.sh` 변경은 #47 승인분뿐, `desktop/`·`.github/`·`release-notes/`는 제외임을 명시. 그 밖에서 바뀐 `README.md`·`tests/test_jazz.sh`도 `jazz.sh`와 같은 #47(`d3f15b3`)분 *(2026-12-20 #64-D5 보강)* *(2026-12-18 #62 D9. 이전 문구: "`git diff v4.0..v5.0 -- '*.py' '*.sh' '*.html'`이 비어 있음을 명시" — M1~M6에서 데스크톱 앱·CI 스크립트·#47 `jazz.sh`가 이미 바뀌어 성립하지 않음)* | M7 |
 | M9 (선택) | 서명·공증·자동 업데이트, pywebview 정리 | Q1·Q3 결정 후 | M7 |
 
 ### CI 도입 순서
