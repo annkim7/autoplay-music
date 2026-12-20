@@ -128,15 +128,25 @@ export async function closeApp(e: ElectronApplication): Promise<boolean> {
   const r = await Promise.race([e.close().then(() => 'closed' as const), timeout])
   clearTimeout(timer)
   if (r === 'timeout') {
-    e.process().kill('SIGKILL')
+    if (!hasExited(e)) e.process().kill('SIGKILL')
     return false
   }
   return true
 }
 
-/** Electron 프로세스가 끝났는지 */
+/**
+ * Electron 프로세스가 끝났는지.
+ * 앱이 스스로 끝난 직후에는 Playwright가 ElectronApplication을 정리해 `process()`가
+ * `TypeError (reading '_object')`를 던질 수 있습니다(2026-12-20 main CI, quit.spec 5c).
+ * 그때는 이미 끝난 것으로 봅니다.
+ */
 export function hasExited(e: ElectronApplication): boolean {
-  const p = e.process()
+  let p: ReturnType<ElectronApplication['process']>
+  try {
+    p = e.process()
+  } catch {
+    return true
+  }
   return p.exitCode !== null || p.signalCode !== null
 }
 
